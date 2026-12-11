@@ -7,7 +7,6 @@ import (
 	"image/color"
 	"os/exec"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
@@ -18,23 +17,26 @@ import (
 	"github.com/byitkc/saastatus/internal/config"
 	"github.com/byitkc/saastatus/internal/notify"
 	"github.com/byitkc/saastatus/internal/source"
+	"github.com/byitkc/saastatus/internal/state"
 )
 
 type keyMap struct {
 	Up, Down, Top, Bottom   key.Binding
 	ScrollUp, ScrollDown    key.Binding
 	Refresh, Open, Incident key.Binding
+	Star, Fold              key.Binding
 	Help, Quit              key.Binding
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Refresh, k.Open, k.Incident, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Star, k.Fold, k.Refresh, k.Open, k.Incident, k.Help, k.Quit}
 }
 
 func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom},
 		{k.ScrollUp, k.ScrollDown},
+		{k.Star, k.Fold},
 		{k.Refresh, k.Open, k.Incident},
 		{k.Help, k.Quit},
 	}
@@ -50,8 +52,24 @@ var keys = keyMap{
 	Refresh:    key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
 	Open:       key.NewBinding(key.WithKeys("o", "enter"), key.WithHelp("o", "open page")),
 	Incident:   key.NewBinding(key.WithKeys("1", "2", "3", "4", "5", "6", "7", "8", "9"), key.WithHelp("1-9", "open incident")),
+	Star:       key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "star")),
+	Fold:       key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "fold operational")),
 	Help:       key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "more keys")),
 	Quit:       key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
+}
+
+// operationalKey selects the folded operational section's header.
+const operationalKey = "\x00operational"
+
+// listItem is one line of the list: a section header or a status row.
+type listItem struct {
+	header bool
+	group  group
+	count  int // header: statuses in the section
+	status int // row: index into Model.statuses
+	// key identifies a selectable item across rebuilds: the status id for a row, operationalKey
+	// for the folded operational header, empty for a header that can't be selected.
+	key string
 }
 
 // Model is the Bubble Tea model for the status board.
@@ -59,12 +77,15 @@ type Model struct {
 	cfg      config.Config
 	checker  *source.Checker
 	notifier *notify.Notifier // nil when notifications are off
+	stars    *state.Stars
 
-	statuses []source.Status // sorted worst first
-	selected string          // id of the selected status
-	cursor   int
-	offset   int // first visible row of the list
-	scroll   int // first visible line of the details
+	statuses []source.Status // in list order
+	items    []listItem      // the list's lines, from rebuild
+	showOK   bool            // the operational section is unfolded
+	selected string          // key of the selected item
+	cursor   int             // index into items of the selected item; -1 when nothing is
+	offset   int             // first visible line of the list
+	scroll   int             // first visible line of the details
 
 	polling  bool
 	polled   bool
@@ -72,7 +93,7 @@ type Model struct {
 	nextAt   time.Time
 	gen      int // bumps with every poll, so a superseded timer is ignored
 	now      time.Time
-	warning  string // last notification or browser failure
+	warning  string // last notification, star or browser failure
 
 	styles  styles
 	spinner spinner.Model
@@ -93,20 +114,23 @@ type (
 )
 
 // New builds the model; notifier may be nil.
-func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier) Model {
+func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, stars *state.Stars) Model {
 	m := Model{
 		cfg:      cfg,
 		checker:  checker,
 		notifier: notifier,
+		stars:    stars,
 		now:      time.Now(),
 		spinner:  spinner.New(spinner.WithSpinner(spinner.Points)),
 		help:     help.New(),
 		polling:  true, // Init starts the first poll
 	}
-	for _, e := range cfg.Sources {
-		m.statuses = append(m.statuses, source.Pending(e))
-	}
 	m.setStyles(true)
+	pending := make([]source.Status, 0, len(cfg.Sources))
+	for _, e := range cfg.Sources {
+		pending = append(pending, source.Pending(e))
+	}
+	m.setStatuses(pending)
 	return m
 }
 
@@ -170,7 +194,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if !m.polled {
-			// The first results select the worst page.
+			// The first results select the top of the list.
 			m.selected = ""
 		}
 		m.polling, m.polled = false, true
@@ -192,8 +216,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 
 	case warningMsg:
-		// Joined errors and player output span lines; the status line has one.
-		m.warning = strings.Join(strings.Fields(msg.err.Error()), " ")
+		m.warning = oneLine(msg.err.Error())
 		return m, nil
 
 	case tea.KeyPressMsg:
@@ -201,6 +224,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// oneLine joins multi-line errors and player output: the status line has one line.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func (m Model) poll() (tea.Model, tea.Cmd) {
 	m.gen++
@@ -216,13 +242,13 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.help.ShowAll = !m.help.ShowAll
 		m.clampScroll()
 	case key.Matches(msg, keys.Up):
-		m.move(m.cursor - 1)
+		m.selectItem(m.step(m.cursor, -1))
 	case key.Matches(msg, keys.Down):
-		m.move(m.cursor + 1)
+		m.selectItem(m.step(m.cursor, 1))
 	case key.Matches(msg, keys.Top):
-		m.move(0)
+		m.selectItem(m.step(-1, 1))
 	case key.Matches(msg, keys.Bottom):
-		m.move(len(m.statuses) - 1)
+		m.selectItem(m.step(len(m.items), -1))
 	case key.Matches(msg, keys.ScrollUp):
 		m.scroll -= max(1, m.detailHeight()/2)
 		m.clampScroll()
@@ -233,9 +259,20 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if !m.polling {
 			return m.poll()
 		}
+	case key.Matches(msg, keys.Fold):
+		m.toggleOperational()
 	case key.Matches(msg, keys.Open):
-		if st, ok := m.current(); ok {
+		if m.selected == operationalKey {
+			m.toggleOperational()
+		} else if st, ok := m.current(); ok {
 			return m, openURL(st.PageURL)
+		}
+	case key.Matches(msg, keys.Star):
+		if st, ok := m.current(); ok {
+			if err := m.stars.Toggle(st.ID); err != nil {
+				m.warning = oneLine("stars not saved: " + err.Error())
+			}
+			m.rebuild()
 		}
 	case key.Matches(msg, keys.Incident):
 		st, ok := m.current()
@@ -247,50 +284,86 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// setStatuses replaces the statuses, worst first, keeping the selection on the same page.
+func (m *Model) toggleOperational() {
+	m.showOK = !m.showOK
+	m.rebuild()
+}
+
+// setStatuses replaces the statuses, keeping the selection on the same page.
 func (m *Model) setStatuses(statuses []source.Status) {
-	sorted := worstFirst(statuses)
-	m.statuses = sorted
-	m.cursor = 0
-	for i, s := range sorted {
-		if s.ID == m.selected {
-			m.cursor = i
+	m.statuses = statuses
+	m.rebuild()
+}
+
+// rebuild orders the statuses into sections, lays out the list's lines and re-finds the
+// selection. Starred pages are never folded.
+func (m *Model) rebuild() {
+	m.statuses = order(m.statuses, m.stars.Has)
+	m.items = nil // a fresh slice: earlier copies of the model share the old one
+	for _, sec := range sections(m.statuses, m.stars.Has) {
+		head := listItem{header: true, group: sec.group, count: sec.end - sec.start, status: -1}
+		folded := sec.group == groupOperational && !m.showOK
+		if folded {
+			head.key = operationalKey
+		}
+		m.items = append(m.items, head)
+		if folded {
+			continue
+		}
+		for i := sec.start; i < sec.end; i++ {
+			m.items = append(m.items, listItem{group: sec.group, status: i, key: m.statuses[i].ID})
 		}
 	}
-	m.move(m.cursor)
-}
 
-// worstFirst returns a copy of statuses ordered worst first, then by name.
-func worstFirst(statuses []source.Status) []source.Status {
-	sorted := append([]source.Status(nil), statuses...)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		a, b := sorted[i], sorted[j]
-		if a.Indicator.Rank() != b.Indicator.Rank() {
-			return a.Indicator.Rank() < b.Indicator.Rank()
+	m.cursor = -1
+	for i, it := range m.items {
+		if it.key != "" && it.key == m.selected {
+			m.selectItem(i)
+			return
 		}
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
-	})
-	return sorted
+	}
+	if m.selected != "" {
+		// The selected page was folded into the operational section, or the section was
+		// unfolded from under its header: select the section's first selectable line.
+		for i, it := range m.items {
+			if it.group == groupOperational && it.key != "" {
+				m.selectItem(i)
+				return
+			}
+		}
+	}
+	m.selectItem(m.step(-1, 1))
 }
 
-func (m *Model) move(to int) {
-	if len(m.statuses) == 0 {
+// step returns the next selectable item after from in direction dir (±1), or -1.
+func (m Model) step(from, dir int) int {
+	for i := from + dir; i >= 0 && i < len(m.items); i += dir {
+		if m.items[i].key != "" {
+			return i
+		}
+	}
+	return -1
+}
+
+// selectItem selects items[i]; an i that isn't selectable is ignored.
+func (m *Model) selectItem(i int) {
+	if i < 0 || i >= len(m.items) || m.items[i].key == "" {
+		m.clampScroll()
 		return
 	}
-	to = max(0, min(to, len(m.statuses)-1))
-	if m.statuses[to].ID != m.selected {
+	if m.items[i].key != m.selected {
 		m.scroll = 0
 	}
-	m.cursor = to
-	m.selected = m.statuses[to].ID
+	m.cursor, m.selected = i, m.items[i].key
 	m.clampScroll()
 }
 
+// current is the selected status; false when a header or nothing is selected.
 func (m Model) current() (source.Status, bool) {
-	if m.cursor < len(m.statuses) {
-		return m.statuses[m.cursor], true
+	if m.cursor < 0 || m.cursor >= len(m.items) || m.items[m.cursor].header {
+		return source.Status{}, false
 	}
-	return source.Status{}, false
+	return m.statuses[m.items[m.cursor].status], true
 }
 
 // openURL opens target in the default browser.

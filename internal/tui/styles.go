@@ -17,6 +17,7 @@ type styles struct {
 	selectedBg         color.Color
 
 	ok, minor, major, critical, maintenance, unknown color.Color
+	star                                             color.Color
 
 	title    []color.Color
 	panel    lipgloss.Style
@@ -44,6 +45,7 @@ func newStyles(dark bool) styles {
 		critical:    ld(lipgloss.Color("#D01B1B"), lipgloss.Color("#FF5555")),
 		maintenance: ld(lipgloss.Color("#2F5FD0"), lipgloss.Color("#82AAFF")),
 		unknown:     ld(lipgloss.Color("#8A8FA3"), lipgloss.Color("#6C7086")),
+		star:        ld(lipgloss.Color("#C28A00"), lipgloss.Color("#FFD866")),
 	}
 	s.title = []color.Color{s.pink, s.purple, s.cyan}
 	s.panel = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(s.purple).Padding(0, 1)

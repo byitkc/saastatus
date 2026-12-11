@@ -34,12 +34,12 @@ func (m Model) layout() layout {
 		listW := max(34, min(m.width*2/5, 54))
 		return layout{wide: true, listW: listW, listH: body, detailW: m.width - listW, detailH: body}
 	}
-	// Stacked: the list takes what its rows need, up to half the height.
-	listH := min(len(m.statuses)+3, max(5, body/2))
+	// Stacked: the list takes what its lines need, up to half the height.
+	listH := min(len(m.items)+3, max(5, body/2))
 	return layout{listW: m.width, listH: listH, detailW: m.width, detailH: body - listH}
 }
 
-// listRows is how many rows fit in the list panel: borders and the heading take three lines.
+// listRows is how many lines fit in the list panel: borders and the heading take three.
 func (m Model) listRows() int { return max(1, m.layout().listH-3) }
 
 // detailHeight is the number of lines the details panel shows.
@@ -47,21 +47,23 @@ func (m Model) detailHeight() int { return max(1, m.layout().detailH-2) }
 
 func (m Model) detailWidth() int { return max(1, m.layout().detailW-4) }
 
-// clampScroll keeps the list cursor and the details scroll position within view.
+// clampScroll keeps the selected list line and the details scroll position within view.
 func (m *Model) clampScroll() {
 	rows := m.listRows()
-	if m.cursor < m.offset {
-		m.offset = m.cursor
+	if m.cursor >= 0 {
+		top := m.cursor
+		if top > 0 && m.items[top-1].header {
+			top-- // keep a section's header in view with its first row
+		}
+		if top < m.offset {
+			m.offset = top
+		}
+		if m.cursor >= m.offset+rows {
+			m.offset = m.cursor - rows + 1
+		}
 	}
-	if m.cursor >= m.offset+rows {
-		m.offset = m.cursor - rows + 1
-	}
-	m.offset = max(0, min(m.offset, len(m.statuses)-rows))
-	lines := 0
-	if st, ok := m.current(); ok {
-		lines = len(m.detailLines(st, m.detailWidth()))
-	}
-	m.scroll = max(0, min(m.scroll, lines-m.detailHeight()))
+	m.offset = max(0, min(m.offset, len(m.items)-rows))
+	m.scroll = max(0, min(m.scroll, len(m.selectedLines(m.detailWidth()))-m.detailHeight()))
 }
 
 func (m Model) View() tea.View {
@@ -104,10 +106,15 @@ func (m Model) listPanel(w, h int) string {
 	inner := w - 4
 	heading := m.styles.heading.Render("SERVICES") + m.styles.mutedTxt.Render(fmt.Sprintf(" %d", len(m.statuses)))
 	lines := []string{heading}
-	rows := m.listRows()
-	end := min(len(m.statuses), m.offset+rows)
-	for i := m.offset; i < end; i++ {
-		lines = append(lines, m.row(m.statuses[i], inner, i == m.cursor))
+	start := min(m.offset, len(m.items))
+	end := min(len(m.items), start+m.listRows())
+	for i := start; i < end; i++ {
+		it := m.items[i]
+		if it.header {
+			lines = append(lines, m.sectionHeader(it, inner, i == m.cursor))
+		} else {
+			lines = append(lines, m.row(m.statuses[it.status], inner, i == m.cursor))
+		}
 	}
 	if len(m.statuses) == 0 {
 		lines = append(lines, m.styles.mutedTxt.Render("Add sources to your config file."))
@@ -115,18 +122,44 @@ func (m Model) listPanel(w, h int) string {
 	return m.styles.panel.Width(w).Height(h).Render(strings.Join(lines, "\n"))
 }
 
-func (m Model) row(st source.Status, w int, selected bool) string {
-	style := func(s lipgloss.Style) lipgloss.Style {
-		if selected {
-			return s.Background(m.styles.selectedBg)
-		}
-		return s
-	}
-	tone := m.styles.tone(st)
-	bar := style(lipgloss.NewStyle()).Render(" ")
+// selectable applies the selection background when selected.
+func (m Model) selectable(s lipgloss.Style, selected bool) lipgloss.Style {
 	if selected {
-		bar = style(lipgloss.NewStyle().Foreground(m.styles.pink)).Render("▌")
+		return s.Background(m.styles.selectedBg)
 	}
+	return s
+}
+
+// cursorBar is the first column of a list line: a pink bar on the selected one.
+func (m Model) cursorBar(selected bool) string {
+	if selected {
+		return m.selectable(lipgloss.NewStyle().Foreground(m.styles.pink), true).Render("▌")
+	}
+	return " "
+}
+
+// sectionHeader renders "TITLE n ───", with ▸/▾ on the operational section to show its fold.
+func (m Model) sectionHeader(it listItem, w int, selected bool) string {
+	text := it.group.title()
+	text += fmt.Sprintf(" %d", it.count)
+	if it.group == groupOperational {
+		if m.showOK {
+			text += " ▾"
+		} else {
+			text += " ▸"
+		}
+	}
+	title := m.selectable(lipgloss.NewStyle().Foreground(m.styles.groupTone(it.group)).Bold(true), selected).Render(text + " ")
+	rule := ""
+	if n := w - 1 - lipgloss.Width(text) - 1; n > 0 {
+		rule = m.selectable(lipgloss.NewStyle().Foreground(m.styles.faint), selected).Render(strings.Repeat("─", n))
+	}
+	return m.cursorBar(selected) + title + rule
+}
+
+func (m Model) row(st source.Status, w int, selected bool) string {
+	style := func(s lipgloss.Style) lipgloss.Style { return m.selectable(s, selected) }
+	tone := m.styles.tone(st)
 	glyph := style(lipgloss.NewStyle().Foreground(tone)).Render(dot(st) + " ")
 	nameW := w - 3
 	lbl := ""
@@ -140,17 +173,17 @@ func (m Model) row(st source.Status, w int, selected bool) string {
 		nameStyle = nameStyle.Bold(true)
 	}
 	name := style(nameStyle).Width(nameW).Render(ansi.Truncate(st.Name, nameW, "…"))
-	return bar + glyph + name + lbl
+	return m.cursorBar(selected) + glyph + name + lbl
 }
 
 func (m Model) detailPanel(w, h int) string {
 	panel := m.styles.panel.Width(w).Height(h)
-	st, ok := m.current()
-	if !ok {
-		return panel.Render(m.styles.mutedTxt.Render("Nothing selected."))
+	if st, ok := m.current(); ok {
+		panel = panel.BorderForeground(m.styles.tone(st))
+	} else if m.selected == operationalKey {
+		panel = panel.BorderForeground(m.styles.ok)
 	}
-	panel = panel.BorderForeground(m.styles.tone(st))
-	lines := m.detailLines(st, w-4)
+	lines := m.selectedLines(w - 4)
 	view := m.detailHeight()
 	from := min(m.scroll, max(0, len(lines)-view))
 	visible := lines[from:min(len(lines), from+view)]
@@ -158,6 +191,34 @@ func (m Model) detailPanel(w, h int) string {
 		visible[len(visible)-1] = m.styles.mutedTxt.Render(fmt.Sprintf("↓ %d more lines (pgdn)", len(lines)-from-view+1))
 	}
 	return panel.Render(strings.Join(visible, "\n"))
+}
+
+// selectedLines renders the details of whatever is selected, wrapped to w.
+func (m Model) selectedLines(w int) []string {
+	if st, ok := m.current(); ok {
+		return m.detailLines(st, w)
+	}
+	if m.selected == operationalKey {
+		return m.operationalLines(w)
+	}
+	return []string{m.styles.mutedTxt.Render("Nothing selected.")}
+}
+
+// operationalLines lists the pages folded into the operational section.
+func (m Model) operationalLines(w int) []string {
+	s := m.styles
+	ok := lipgloss.NewStyle().Foreground(s.ok)
+	text := lipgloss.NewStyle().Foreground(s.text)
+	var names []string
+	for _, st := range m.statuses {
+		if groupOf(st, m.stars.Has(st.ID)) == groupOperational {
+			names = append(names, ok.Render("• ")+text.Render(ansi.Truncate(st.Name, w-2, "…")))
+		}
+	}
+	lines := []string{ok.Bold(true).Render("● ") + text.Bold(true).Render(fmt.Sprintf("%d operational", len(names)))}
+	lines = append(lines, strings.Split(s.mutedTxt.Width(w).Render("Folded so trouble stands out; starred pages stay pinned above. Press c or enter to unfold."), "\n")...)
+	lines = append(lines, "")
+	return append(lines, names...)
 }
 
 // detailLines renders a status's details, wrapped to w.
@@ -170,8 +231,12 @@ func (m Model) detailLines(st source.Status, w int) []string {
 		add(style.Width(w).PaddingLeft(indent).Render(text))
 	}
 
-	add(lipgloss.NewStyle().Foreground(tone).Bold(true).Render(dot(st)+" ") +
-		lipgloss.NewStyle().Foreground(s.text).Bold(true).Render(ansi.Truncate(st.Name, w-2, "…")))
+	title := lipgloss.NewStyle().Foreground(tone).Bold(true).Render(dot(st)+" ") +
+		lipgloss.NewStyle().Foreground(s.text).Bold(true).Render(ansi.Truncate(st.Name, w-4, "…"))
+	if m.stars.Has(st.ID) {
+		title += lipgloss.NewStyle().Foreground(s.star).Render(" ★")
+	}
+	add(title)
 	add(s.link.Render(ansi.Truncate(st.PageURL, w, "…")))
 	add("")
 

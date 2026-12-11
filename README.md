@@ -1,6 +1,6 @@
 # saastatus
 
-A terminal status board for SaaS and cloud provider status pages, built with [Bubble Tea](https://github.com/charmbracelet/bubbletea). It lists every configured page worst first, shows the selected page's incidents and affected components, re-checks them on an interval, and raises a desktop notification and a chime when a page's status changes.
+A terminal status board for SaaS and cloud provider status pages, built with [Bubble Tea](https://github.com/charmbracelet/bubbletea). It groups every configured page by status, shows the selected page's incidents and affected components, re-checks them on an interval, and raises a desktop notification and a chime when a page's status changes.
 
 A Go port of the [Cloud Status Orca plugin](https://github.com/byitkc/orca-cloudstatus).
 
@@ -11,12 +11,29 @@ saastatus --once           # check every page once, print a report and exit
 saastatus --config path    # use another config file
 ```
 
+## The list
+
+Pages are listed in sections, worst first within each:
+
+| Section | Holds |
+|---|---|
+| ★ Starred | pages you starred with `s`, whatever their status |
+| Critical | `critical` |
+| Degraded | `major`, then `minor` |
+| Info | `maintenance` |
+| Unreachable | pages whose check failed |
+| Operational | everything else; folded into one line until you unfold it with `c` |
+
+Select the folded Operational line to see which pages it holds. Stars are saved in `$XDG_STATE_HOME/saastatus/stars.json` (`~/.local/state/saastatus/` by default) and also order `--once`'s report.
+
 ## Keys
 
 | Key | Action |
 |---|---|
 | `↑`/`k`, `↓`/`j`, `g`, `G` | Move through the list |
 | `pgup`/`ctrl+u`, `pgdn`/`ctrl+d` | Scroll the details |
+| `s` | Star or unstar the selected page |
+| `c` | Fold or unfold the Operational section (`enter` on its folded line does too) |
 | `r` | Check every page now |
 | `o`/`enter` | Open the selected status page |
 | `1`–`9` | Open that incident |

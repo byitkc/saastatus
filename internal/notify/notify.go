@@ -155,16 +155,3 @@ func (n *Notifier) save(state map[string]source.Indicator) error {
 	}
 	return os.WriteFile(n.statePath, data, 0o644)
 }
-
-// StateDir is where saastatus keeps notification state and the bundled chimes:
-// $XDG_STATE_HOME/saastatus, else ~/.local/state/saastatus.
-func StateDir() (string, error) {
-	if dir := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(dir) {
-		return filepath.Join(dir, "saastatus"), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".local", "state", "saastatus"), nil
-}
