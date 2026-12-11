@@ -26,12 +26,21 @@ var Default []byte
 const (
 	defaultInterval = 5 * time.Minute
 	defaultTimeout  = 15 * time.Second
-	minInterval     = 30 * time.Second
 )
+
+// The check interval's bounds, and the step the TUI's +/- change it by.
+const (
+	MinInterval  = time.Minute
+	MaxInterval  = 10 * time.Minute
+	IntervalStep = 30 * time.Second
+)
+
+// ClampInterval keeps d within MinInterval and MaxInterval.
+func ClampInterval(d time.Duration) time.Duration { return min(max(d, MinInterval), MaxInterval) }
 
 // Config is a loaded, validated config file.
 type Config struct {
-	// Interval is how often every page is checked.
+	// Interval is how often every page is checked until +/- in the TUI saves another.
 	Interval time.Duration
 	// Timeout bounds each page's check.
 	Timeout       time.Duration
@@ -119,8 +128,8 @@ func Parse(data []byte) (Config, error) {
 		},
 	}
 	if f.Interval != nil {
-		if *f.Interval < minInterval {
-			return Config{}, fmt.Errorf("interval %s is below the %s minimum", *f.Interval, minInterval)
+		if *f.Interval != ClampInterval(*f.Interval) {
+			return Config{}, fmt.Errorf("interval %s is outside %s to %s", *f.Interval, MinInterval, MaxInterval)
 		}
 		cfg.Interval = *f.Interval
 	}

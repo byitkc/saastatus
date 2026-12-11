@@ -57,7 +57,8 @@ func TestParseDefaults(t *testing.T) {
 func TestParseRejects(t *testing.T) {
 	for name, tc := range map[string]struct{ yaml, want string }{
 		"unknown key":    {"interavl: 5m\n", "interavl"},
-		"short interval": {"interval: 10s\n", "below"},
+		"short interval": {"interval: 30s\n", "outside 1m0s to 10m0s"},
+		"long interval":  {"interval: 15m\n", "outside 1m0s to 10m0s"},
 		"bad duration":   {"interval: soon\n", "soon"},
 		"zero timeout":   {"timeout: 0s\n", "positive"},
 		"missing url":    {"sources:\n  - kind: statusio\n", "sources[0]: url is required"},

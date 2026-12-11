@@ -361,8 +361,8 @@ func (m Model) statusLine() string {
 	case m.polling:
 		left = m.spinner.View() + m.styles.mutedTxt.Render(fmt.Sprintf(" checking %d page%s…", len(m.cfg.Sources), plural(len(m.cfg.Sources))))
 	case m.polled:
-		left = m.styles.mutedTxt.Render(fmt.Sprintf(" checked %s · next in %s",
-			ago(m.now.Sub(m.polledAt)), until(m.nextAt.Sub(m.now))))
+		left = m.styles.mutedTxt.Render(fmt.Sprintf(" checked %s · every %s · next in %s",
+			ago(m.now.Sub(m.polledAt)), every(m.cfg.Interval), until(m.nextAt.Sub(m.now))))
 	}
 	if m.warning == "" {
 		return left
@@ -391,6 +391,15 @@ func ago(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 	}
+}
+
+// every words an interval: 5m, 2m30s.
+func every(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		return s[:len(s)-2]
+	}
+	return s
 }
 
 func until(d time.Duration) string {

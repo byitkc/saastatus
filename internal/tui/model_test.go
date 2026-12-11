@@ -60,7 +60,7 @@ func TestListSectionsStarsAndFold(t *testing.T) {
 	for _, s := range statuses {
 		cfg.Sources = append(cfg.Sources, s.Entry)
 	}
-	m := New(cfg, nil, nil, stars, emptySet(t))
+	m := New(cfg, nil, nil, stars, emptySet(t), emptySettings(t))
 	next, _ := m.Update(polledMsg{statuses: statuses, at: time.Now()})
 	m = next.(Model)
 
@@ -122,6 +122,76 @@ func emptySet(t *testing.T) *state.Set {
 	return s
 }
 
+func emptySettings(t *testing.T) *state.Settings {
+	t.Helper()
+	s, err := state.LoadSettings(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestIntervalKeys(t *testing.T) {
+	dir := t.TempDir()
+	settings, err := state.LoadSettings(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := st("Ops", source.None, "")
+	// The config's interval holds until +/- saves another.
+	m := New(config.Config{Interval: 2 * time.Minute, Sources: []source.Entry{ops.Entry}}, nil, nil, emptySet(t), emptySet(t), settings)
+	at := time.Now()
+	next, _ := m.Update(polledMsg{statuses: []source.Status{ops}, at: at})
+	m = next.(Model)
+	if m.cfg.Interval != 2*time.Minute {
+		t.Fatalf("seeded interval = %s", m.cfg.Interval)
+	}
+
+	m = press(t, m, "+")
+	if m.cfg.Interval != 150*time.Second || !m.nextAt.Equal(at.Add(150*time.Second)) || m.polling {
+		t.Fatalf("after +: interval %s, next in %s, polling %v", m.cfg.Interval, m.nextAt.Sub(at), m.polling)
+	}
+	if reloaded, _ := state.LoadSettings(dir); reloaded.Interval != 150*time.Second {
+		t.Fatalf("saved interval = %s", reloaded.Interval)
+	}
+	for range 30 {
+		m = press(t, m, "+")
+	}
+	if m.cfg.Interval != config.MaxInterval {
+		t.Fatalf("interval past the maximum: %s", m.cfg.Interval)
+	}
+	for range 30 {
+		m = press(t, m, "-")
+	}
+	if m.cfg.Interval != config.MinInterval {
+		t.Fatalf("interval past the minimum: %s", m.cfg.Interval)
+	}
+
+	// Shortening past what has elapsed since the last check checks now.
+	m = press(t, press(t, m, "+"), "+") // 2m
+	m.now = at.Add(100 * time.Second)
+	if m.polling {
+		t.Fatal("checking before the new interval is due")
+	}
+	m = press(t, m, "-") // 1m30s: overdue
+	if !m.polling {
+		t.Fatal("no check once the shorter interval was already due")
+	}
+
+	// A saved interval replaces the config's on the next run.
+	if m := New(config.Config{Interval: 5 * time.Minute}, nil, nil, emptySet(t), emptySet(t), settings); m.cfg.Interval != 90*time.Second {
+		t.Fatalf("restored interval = %s", m.cfg.Interval)
+	}
+}
+
+func TestEvery(t *testing.T) {
+	for d, want := range map[time.Duration]string{time.Minute: "1m", 150 * time.Second: "2m30s", 10 * time.Minute: "10m"} {
+		if got := every(d); got != want {
+			t.Errorf("every(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
+
 func pressCode(t *testing.T, m Model, code rune) Model {
 	t.Helper()
 	next, _ := m.Update(tea.KeyPressMsg{Code: code})
@@ -155,7 +225,7 @@ func TestIncidentNavigationAndHiding(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Sources: []source.Entry{crit.Entry, ops.Entry}}
-	m := New(cfg, nil, nil, emptySet(t), hidden)
+	m := New(cfg, nil, nil, emptySet(t), hidden, emptySettings(t))
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m = next.(Model)
 	poll := func(statuses ...source.Status) {
@@ -229,7 +299,7 @@ func TestIncidentNavigationAndHiding(t *testing.T) {
 func TestIncidentCursorFollowsPolls(t *testing.T) {
 	crit := st("Crit", source.Critical, "")
 	crit.Incidents = []source.Incident{{ID: "a"}, {ID: "b"}}
-	m := New(config.Config{Sources: []source.Entry{crit.Entry}}, nil, nil, emptySet(t), emptySet(t))
+	m := New(config.Config{Sources: []source.Entry{crit.Entry}}, nil, nil, emptySet(t), emptySet(t), emptySettings(t))
 	next, _ := m.Update(polledMsg{statuses: []source.Status{crit}, at: time.Now()})
 	m = press(t, pressCode(t, next.(Model), tea.KeyTab), "j")
 

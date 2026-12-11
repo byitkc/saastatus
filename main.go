@@ -73,6 +73,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	settings, err := state.LoadSettings(dir)
+	if err != nil {
+		return err
+	}
 
 	if *once {
 		statuses := checker.CheckAll(context.Background(), cfg.Sources)
@@ -85,6 +89,6 @@ func run() error {
 			return err
 		}
 	}
-	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, stars, hidden)).Run()
+	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, stars, hidden, settings)).Run()
 	return err
 }
