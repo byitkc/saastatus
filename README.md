@@ -5,10 +5,11 @@ A terminal status board for SaaS and cloud provider status pages, built with [Bu
 A Go port of the [Cloud Status Orca plugin](https://github.com/byitkc/orca-cloudstatus).
 
 ```sh
-go install github.com/byitkc/saastatus@latest
+go install github.com/byitkc/saastatus@latest   # or download a build from the GitHub Releases page
 saastatus                  # the TUI
 saastatus --once           # check every page once, print a report and exit
 saastatus --config path    # use another config file
+saastatus --version
 ```
 
 ## The list
@@ -89,3 +90,12 @@ Chimes play with `pw-play`, `paplay` or `aplay` on Linux, `afplay` on macOS and 
 ## Adding a format
 
 Each format implements `source.Adapter` (`internal/source/source.go`): `Check(ctx, url)` returns the page's name, indicator, description, affected components and incidents, or an error. Add a file in `internal/source/` and register it in `NewChecker`.
+
+## Releasing
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which uses [GoReleaser](https://goreleaser.com) (`.goreleaser.yaml`) to publish a GitHub Release. The release has Linux, macOS and Windows builds for amd64 and arm64, a `checksums.txt` file, and release notes grouped by Conventional Commit type.
+
+```sh
+goreleaser release --snapshot --clean   # local dry run into dist/
+git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0
+```

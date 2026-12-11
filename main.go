@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"runtime/debug"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -17,11 +18,25 @@ import (
 	"github.com/byitkc/saastatus/internal/tui"
 )
 
+// version is set by release builds (GoReleaser passes -X main.version=…).
+var version = "dev"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "saastatus:", err)
 		os.Exit(1)
 	}
+}
+
+// buildVersion is the release version, else the module version `go install …@v1.2.3` records.
+func buildVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return version
 }
 
 func run() error {
@@ -31,7 +46,12 @@ func run() error {
 	}
 	path := flag.String("config", defaultPath, "config file; created with example sources if missing")
 	once := flag.Bool("once", false, "check every page once, print the results and exit")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("saastatus", buildVersion())
+		return nil
+	}
 
 	cfg, created, err := config.LoadOrCreate(*path)
 	if err != nil {
