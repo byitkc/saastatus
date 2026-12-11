@@ -13,15 +13,21 @@ notifications:
   # alert_sound: /path/to/alert.wav
   # recovery_sound: /path/to/recovery.wav
 
-# The status pages to watch. Each needs a url; kind defaults to statuspage, and name overrides the
-# page's own name.
+# The status pages to watch. Each needs a url; kind defaults to statuspage, name overrides the
+# page's own name, and components limits which components are shown (see the Cloudflare entry).
 #
 #   statuspage  Atlassian Statuspage, read from <url>/api/v2/summary.json
 #   statusio    Status.io hosted page, e.g. https://status.connectwise.com
 #   microsoft   https://status.cloud.microsoft/m365 (default) or /azure; only widespread outages
 sources:
   - url: https://www.githubstatus.com
+  # Only global services and North American locations. A pattern matches a component or its
+  # group, ignoring case; * matches any text. Incidents affecting only hidden components are
+  # hidden too, and a page whose trouble is all hidden shows as operational.
   - url: https://www.cloudflarestatus.com
+    components:
+      - Cloudflare Sites and Services
+      - North America
   - kind: statusio
     url: https://status.connectwise.com
   - kind: microsoft

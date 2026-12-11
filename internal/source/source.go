@@ -76,6 +76,9 @@ type Incident struct {
 	URL    string
 	// UpdatedAt is zero when the page doesn't say.
 	UpdatedAt time.Time
+	// Components names the components it affects, as Report.Components names them; empty when
+	// the page doesn't say.
+	Components []string
 }
 
 // Report is what an adapter learned from one status page.
@@ -88,6 +91,8 @@ type Report struct {
 	Components []Component
 	// Incidents holds unresolved incidents, then in-progress maintenances.
 	Incidents []Incident
+	// Hidden counts the affected components and incidents the entry's Filter left out.
+	Hidden int
 }
 
 // Adapter reads one status page format. Check returns an error when the page cannot be read.
@@ -104,6 +109,8 @@ type Entry struct {
 	URL string
 	// DisplayName overrides the page's own name when set.
 	DisplayName string
+	// Filter limits the components shown; nil shows them all.
+	Filter *Filter
 }
 
 // Status is the outcome of checking one Entry.
@@ -167,6 +174,7 @@ func (c *Checker) check(ctx context.Context, entry Entry) Status {
 	if entry.DisplayName != "" {
 		report.Name = entry.DisplayName
 	}
+	report = entry.Filter.Apply(report)
 	return Status{Entry: entry, Report: report}
 }
 

@@ -56,6 +56,10 @@ notifications:
 
 sources:
   - url: https://www.githubstatus.com     # kind defaults to statuspage
+  - url: https://www.cloudflarestatus.com
+    components:                           # optional; show only these components
+      - Cloudflare Sites and Services
+      - North America
   - kind: statusio
     url: https://status.connectwise.com
   - kind: microsoft
@@ -64,6 +68,8 @@ sources:
 ```
 
 Unknown keys are errors, so typos don't go unnoticed. A repeated `kind` + `url` keeps its first entry.
+
+`components` limits a page to the components you care about, such as Cloudflare's global services and North American locations. Each pattern matches a component name or its group (Statuspage names components `Group / Component`), ignoring case, and `*` matches any text (`Automate*` matches Status.io's `Automate (EMEA)`). Affected components outside the patterns are hidden, as are Statuspage incidents that affect only hidden components. A page whose trouble is all hidden counts as operational and doesn't notify; the details pane says how much was hidden.
 
 | Kind | Format | What saastatus reads |
 |---|---|---|

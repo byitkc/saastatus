@@ -61,9 +61,10 @@ type file struct {
 		RecoverySound string `yaml:"recovery_sound"`
 	} `yaml:"notifications"`
 	Sources []struct {
-		Kind string `yaml:"kind"`
-		URL  string `yaml:"url"`
-		Name string `yaml:"name"`
+		Kind       string   `yaml:"kind"`
+		URL        string   `yaml:"url"`
+		Name       string   `yaml:"name"`
+		Components []string `yaml:"components"`
 	} `yaml:"sources"`
 }
 
@@ -149,13 +150,19 @@ func Parse(data []byte) (Config, error) {
 		if kind == "" {
 			kind = source.DefaultKind
 		}
+		filter, err := source.NewFilter(s.Components)
+		if err != nil {
+			return Config{}, fmt.Errorf("sources[%d].components: %w", i, err)
+		}
 		id := kind + " " + raw
 		// A repeated page keeps its first entry.
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		cfg.Sources = append(cfg.Sources, source.Entry{ID: id, Kind: kind, URL: raw, DisplayName: strings.TrimSpace(s.Name)})
+		cfg.Sources = append(cfg.Sources, source.Entry{
+			ID: id, Kind: kind, URL: raw, DisplayName: strings.TrimSpace(s.Name), Filter: filter,
+		})
 	}
 	return cfg, nil
 }

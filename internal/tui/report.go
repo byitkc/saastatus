@@ -68,4 +68,7 @@ func printStatus(b *strings.Builder, s styles, st source.Status, nameW int) {
 		}
 		fmt.Fprintf(b, "    %s\n", s.mutedTxt.Render("Affected: "+strings.Join(names, ", ")+more))
 	}
+	if st.Hidden > 0 {
+		fmt.Fprintf(b, "    %s\n", s.mutedTxt.Render(fmt.Sprintf("Hidden by components filter: %d", st.Hidden)))
+	}
 }

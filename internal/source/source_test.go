@@ -47,7 +47,8 @@ func TestParseSummaryAffected(t *testing.T) {
 			{"id": "c4", "name": "Workers", "status": "degraded_performance", "group": null, "group_id": null}
 		],
 		"incidents": [{"name": "SSL Delays", "status": "identified", "impact": "minor",
-			"shortlink": "https://stspg.io/abc", "updated_at": "2026-12-10T12:00:00.123Z"}],
+			"shortlink": "https://stspg.io/abc", "updated_at": "2026-12-10T12:00:00.123Z",
+			"components": [{"name": "Login", "group_id": "g2"}, {"name": "Workers", "group_id": null}]}],
 		"scheduled_maintenances": [
 			{"name": "DFW maintenance", "status": "in_progress", "impact": "maintenance", "updated_at": ""},
 			{"name": "SIN maintenance", "status": "scheduled", "impact": "maintenance", "updated_at": ""}
@@ -67,7 +68,8 @@ func TestParseSummaryAffected(t *testing.T) {
 	if len(r.Incidents) != 2 {
 		t.Fatalf("incidents = %+v", r.Incidents)
 	}
-	if got := r.Incidents[0]; got.URL != "https://stspg.io/abc" || !got.UpdatedAt.Equal(mustTime(t, "2026-12-10T12:00:00.123Z")) {
+	if got := r.Incidents[0]; got.URL != "https://stspg.io/abc" || !got.UpdatedAt.Equal(mustTime(t, "2026-12-10T12:00:00.123Z")) ||
+		!reflect.DeepEqual(got.Components, []string{"Partner Portal / Login", "Workers"}) {
 		t.Errorf("incident = %+v", got)
 	}
 	if got := r.Incidents[1]; got.Name != "DFW maintenance" || got.URL != "https://www.cloudflarestatus.com" || !got.UpdatedAt.IsZero() {

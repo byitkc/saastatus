@@ -297,6 +297,11 @@ func (m Model) detailLines(st source.Status, w int) []string {
 		add("")
 		wrap(lipgloss.NewStyle().Foreground(s.ok), 0, "✨ All systems go. Nothing to report.")
 	}
+	if st.Hidden > 0 {
+		add("")
+		wrap(s.mutedTxt, 0, fmt.Sprintf("Hidden: %d affected component%s or incident%s outside this source's components filter.",
+			st.Hidden, plural(st.Hidden), plural(st.Hidden)))
+	}
 	return lines
 }
 

@@ -34,11 +34,15 @@ type summary struct {
 }
 
 type summaryIncident struct {
-	Name      string `json:"name"`
-	Status    string `json:"status"`
-	Impact    string `json:"impact"`
-	Shortlink string `json:"shortlink"`
-	UpdatedAt string `json:"updated_at"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Impact     string `json:"impact"`
+	Shortlink  string `json:"shortlink"`
+	UpdatedAt  string `json:"updated_at"`
+	Components []struct {
+		Name    string `json:"name"`
+		GroupID string `json:"group_id"`
+	} `json:"components"`
 }
 
 func (s statuspage) Check(ctx context.Context, url string) (Report, error) {
@@ -72,16 +76,18 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 			groups[c.ID] = c.Name
 		}
 	}
+	qualified := func(name, groupID string) string {
+		if group := groups[groupID]; group != "" {
+			return group + " / " + name
+		}
+		return name
+	}
 	var components []Component
 	for _, c := range doc.Components {
 		if c.Group || c.Status == "operational" {
 			continue
 		}
-		name := c.Name
-		if group := groups[c.GroupID]; group != "" {
-			name = group + " / " + c.Name
-		}
-		components = append(components, Component{Name: name, Status: c.Status})
+		components = append(components, Component{Name: qualified(c.Name, c.GroupID), Status: c.Status})
 	}
 
 	var incidents []Incident
@@ -90,12 +96,17 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 		if link == "" {
 			link = pageURL
 		}
+		var affected []string
+		for _, c := range i.Components {
+			affected = append(affected, qualified(c.Name, c.GroupID))
+		}
 		incidents = append(incidents, Incident{
-			Name:      i.Name,
-			Status:    i.Status,
-			Impact:    i.Impact,
-			URL:       link,
-			UpdatedAt: parseTime(i.UpdatedAt),
+			Name:       i.Name,
+			Status:     i.Status,
+			Impact:     i.Impact,
+			URL:        link,
+			UpdatedAt:  parseTime(i.UpdatedAt),
+			Components: affected,
 		})
 	}
 	for _, i := range doc.Incidents {
