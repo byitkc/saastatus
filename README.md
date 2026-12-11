@@ -76,6 +76,7 @@ Unknown keys are errors, so typos don't go unnoticed. A repeated `kind` + `url` 
 | `statuspage` (default) | [Atlassian Statuspage](https://www.atlassian.com/software/statuspage) | `<url>/api/v2/summary.json` |
 | `statusio` | [Status.io](https://status.io) | the page id from `<url>`'s HTML, then `https://api.status.io/1.0/status/<page id>` |
 | `microsoft` | [Microsoft service health](https://status.cloud.microsoft) | `/api/posts/<card>` for `/m365` (default) or `/azure` |
+| `railway` | [Railway status](https://status.railway.com) | `<url>/api/status`: active incidents and in-progress maintenance, rated by the worst component impact |
 
 Microsoft's public page only posts widespread outages; incidents for a single service (Exchange Online, Teams, …) appear only in your tenant's Service health. A source with any other kind shows as an error on its row.
 

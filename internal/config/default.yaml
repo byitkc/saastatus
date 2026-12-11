@@ -19,6 +19,7 @@ notifications:
 #   statuspage  Atlassian Statuspage, read from <url>/api/v2/summary.json
 #   statusio    Status.io hosted page, e.g. https://status.connectwise.com
 #   microsoft   https://status.cloud.microsoft/m365 (default) or /azure; only widespread outages
+#   railway     https://status.railway.com
 sources:
   - url: https://www.githubstatus.com
   # Only global services and North American locations. A pattern matches a component or its

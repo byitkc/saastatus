@@ -137,6 +137,7 @@ func NewChecker(client *http.Client, timeout time.Duration) *Checker {
 			"statuspage": statuspage{client: client},
 			"statusio":   &statusio{client: client, pages: map[string]statusioPage{}},
 			"microsoft":  microsoft{client: client},
+			"railway":    railway{client: client},
 		},
 		timeout: timeout,
 	}
