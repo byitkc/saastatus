@@ -69,10 +69,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	hidden, err := state.LoadHidden(dir)
+	if err != nil {
+		return err
+	}
 
 	if *once {
 		statuses := checker.CheckAll(context.Background(), cfg.Sources)
-		return tui.PrintReport(os.Stdout, statuses, stars, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
+		return tui.PrintReport(os.Stdout, statuses, stars, hidden, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
 	}
 
 	var notifier *notify.Notifier
@@ -81,6 +85,6 @@ func run() error {
 			return err
 		}
 	}
-	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, stars)).Run()
+	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, stars, hidden)).Run()
 	return err
 }

@@ -70,6 +70,8 @@ type Component struct {
 
 // Incident is an unresolved incident or an in-progress maintenance.
 type Incident struct {
+	// ID identifies the incident within its page across checks.
+	ID     string
 	Name   string
 	Status string
 	Impact string

@@ -86,7 +86,9 @@ func parsePost(body []byte, card msCard) (Report, error) {
 		if name == "" {
 			name = card.Name + ": " + status
 		}
+		// The post has no id; its title is the closest thing to one.
 		report.Incidents = []Incident{{
+			ID:        name,
 			Name:      name,
 			Status:    status,
 			Impact:    string(indicator),

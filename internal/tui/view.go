@@ -26,7 +26,16 @@ type layout struct {
 	detailW, detailH int
 }
 
-func (m Model) helpView() string { return m.help.View(keys) }
+func (m Model) helpView() string {
+	k := keys
+	if m.showHidden {
+		k.Reveal.SetHelp("H", "leave out hidden")
+	}
+	if m.focus {
+		return m.help.View(incidentKeys{k})
+	}
+	return m.help.View(k)
+}
 
 func (m Model) layout() layout {
 	body := max(0, m.height-2-lipgloss.Height(m.helpView())) // header and status line
@@ -63,7 +72,8 @@ func (m *Model) clampScroll() {
 		}
 	}
 	m.offset = max(0, min(m.offset, len(m.items)-rows))
-	m.scroll = max(0, min(m.scroll, len(m.selectedLines(m.detailWidth()))-m.detailHeight()))
+	lines, _ := m.selectedLines(m.detailWidth())
+	m.scroll = max(0, min(m.scroll, len(lines)-m.detailHeight()))
 }
 
 func (m Model) View() tea.View {
@@ -178,12 +188,14 @@ func (m Model) row(st source.Status, w int, selected bool) string {
 
 func (m Model) detailPanel(w, h int) string {
 	panel := m.styles.panel.Width(w).Height(h)
-	if st, ok := m.current(); ok {
+	if st, ok := m.current(); m.focus {
+		panel = panel.BorderForeground(m.styles.pink)
+	} else if ok {
 		panel = panel.BorderForeground(m.styles.tone(st))
 	} else if m.selected == operationalKey {
 		panel = panel.BorderForeground(m.styles.ok)
 	}
-	lines := m.selectedLines(w - 4)
+	lines, _ := m.selectedLines(w - 4)
 	view := m.detailHeight()
 	from := min(m.scroll, max(0, len(lines)-view))
 	visible := lines[from:min(len(lines), from+view)]
@@ -193,15 +205,16 @@ func (m Model) detailPanel(w, h int) string {
 	return panel.Render(strings.Join(visible, "\n"))
 }
 
-// selectedLines renders the details of whatever is selected, wrapped to w.
-func (m Model) selectedLines(w int) []string {
+// selectedLines renders the details of whatever is selected, wrapped to w, with the line span
+// [start, end) of each shown incident.
+func (m Model) selectedLines(w int) ([]string, [][2]int) {
 	if st, ok := m.current(); ok {
 		return m.detailLines(st, w)
 	}
 	if m.selected == operationalKey {
-		return m.operationalLines(w)
+		return m.operationalLines(w), nil
 	}
-	return []string{m.styles.mutedTxt.Render("Nothing selected.")}
+	return []string{m.styles.mutedTxt.Render("Nothing selected.")}, nil
 }
 
 // operationalLines lists the pages folded into the operational section.
@@ -221,11 +234,13 @@ func (m Model) operationalLines(w int) []string {
 	return append(lines, names...)
 }
 
-// detailLines renders a status's details, wrapped to w.
-func (m Model) detailLines(st source.Status, w int) []string {
+// detailLines renders a status's details, wrapped to w, with the line span [start, end) of each
+// shown incident.
+func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 	s := m.styles
 	tone := s.tone(st)
 	var lines []string
+	var spans [][2]int
 	add := func(text string) { lines = append(lines, strings.Split(text, "\n")...) }
 	wrap := func(style lipgloss.Style, indent int, text string) {
 		add(style.Width(w).PaddingLeft(indent).Render(text))
@@ -244,10 +259,10 @@ func (m Model) detailLines(st source.Status, w int) []string {
 	case st.Error != "":
 		add(s.badge("ERROR", s.critical))
 		wrap(lipgloss.NewStyle().Foreground(s.critical), 0, st.Error)
-		return lines
+		return lines, nil
 	case st.Indicator == source.Unknown:
 		add(m.spinner.View() + s.mutedTxt.Render(" Checking…"))
-		return lines
+		return lines, nil
 	}
 
 	headline := s.badge(strings.ToUpper(st.Indicator.Label()), tone)
@@ -257,16 +272,33 @@ func (m Model) detailLines(st source.Status, w int) []string {
 	wrap(lipgloss.NewStyle(), 0, headline)
 
 	if len(st.Incidents) > 0 {
+		shown, hidden := m.shownIncidents(st)
 		add("")
-		add(s.heading.Render("INCIDENTS") + s.mutedTxt.Render(fmt.Sprintf(" %d", len(st.Incidents))))
-		for i, inc := range st.Incidents {
-			marker := "   "
+		add(s.heading.Render("INCIDENTS") + s.mutedTxt.Render(fmt.Sprintf(" %d", len(shown))))
+		for i, inc := range shown {
+			start := len(lines)
+			selected := m.focus && i == m.incident
+			isHidden := m.showHidden && m.hidden.Has(incidentKey(st, inc))
+			num, arrow := " ", s.mutedTxt.Render("›")
 			if i < 9 {
-				marker = s.key.Render(fmt.Sprintf("%d", i+1)) + s.mutedTxt.Render(" ›")
+				num = fmt.Sprintf("%d", i+1)
 			}
-			name := lipgloss.NewStyle().Foreground(s.cyan).Width(w - 4).Render(inc.Name)
-			add(lipgloss.JoinHorizontal(lipgloss.Top, marker+" ", name))
+			if selected {
+				arrow = lipgloss.NewStyle().Foreground(s.pink).Bold(true).Render("▶")
+			}
+			nameStyle := lipgloss.NewStyle().Foreground(s.cyan)
+			if isHidden {
+				nameStyle = s.mutedTxt
+			}
+			if selected {
+				nameStyle = nameStyle.Bold(true).Background(s.selectedBg)
+			}
+			name := nameStyle.Width(w - 4).Render(inc.Name)
+			add(lipgloss.JoinHorizontal(lipgloss.Top, s.key.Render(num)+" "+arrow+" ", name))
 			var meta []string
+			if isHidden {
+				meta = append(meta, "hidden")
+			}
 			for _, part := range []string{humanize(inc.Status), humanize(inc.Impact)} {
 				if part != "" && part != string(source.None) {
 					meta = append(meta, part)
@@ -278,6 +310,10 @@ func (m Model) detailLines(st source.Status, w int) []string {
 			if len(meta) > 0 {
 				wrap(s.mutedTxt, 4, strings.Join(meta, " · "))
 			}
+			spans = append(spans, [2]int{start, len(lines)})
+		}
+		if hidden > 0 {
+			wrap(s.mutedTxt, 0, fmt.Sprintf("%d hidden incident%s · H shows", hidden, plural(hidden)))
 		}
 	}
 
@@ -302,7 +338,7 @@ func (m Model) detailLines(st source.Status, w int) []string {
 		wrap(s.mutedTxt, 0, fmt.Sprintf("Hidden: %d affected component%s or incident%s outside this source's components filter.",
 			st.Hidden, plural(st.Hidden), plural(st.Hidden)))
 	}
-	return lines
+	return lines, spans
 }
 
 // componentTone colours a component status as Statuspage and Status.io word them.

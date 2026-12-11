@@ -1,5 +1,5 @@
-// Package state is what saastatus keeps between runs: starred pages here, notification state in
-// package notify. Both live in Dir.
+// Package state is what saastatus keeps between runs: starred pages and hidden incidents here,
+// notification state in package notify. All of it lives in Dir.
 package state
 
 import (
@@ -24,17 +24,24 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".local", "state", "saastatus"), nil
 }
 
-// Stars is the set of starred source ids ("<kind> <url>"), saved as stars.json. Ids of sources
-// no longer configured are kept, so a source re-added later is starred again.
-type Stars struct {
+// Set is a set of ids saved as a sorted JSON array.
+type Set struct {
 	path string
 	ids  map[string]bool
 }
 
-// LoadStars reads the stars saved in dir; none are saved yet when the file doesn't exist.
-func LoadStars(dir string) (*Stars, error) {
-	s := &Stars{path: filepath.Join(dir, "stars.json"), ids: map[string]bool{}}
-	data, err := os.ReadFile(s.path)
+// LoadStars reads the starred source ids ("<kind> <url>") saved in dir as stars.json. Ids of
+// sources no longer configured are kept, so a source re-added later is starred again.
+func LoadStars(dir string) (*Set, error) { return load(filepath.Join(dir, "stars.json")) }
+
+// LoadHidden reads the hidden incident ids ("<source id> <incident id>") saved in dir as
+// hidden.json.
+func LoadHidden(dir string) (*Set, error) { return load(filepath.Join(dir, "hidden.json")) }
+
+// load reads the set saved at path; none is saved yet when the file doesn't exist.
+func load(path string) (*Set, error) {
+	s := &Set{path: path, ids: map[string]bool{}}
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
 	}
@@ -43,7 +50,7 @@ func LoadStars(dir string) (*Stars, error) {
 	}
 	var ids []string
 	if err := json.Unmarshal(data, &ids); err != nil {
-		return nil, fmt.Errorf("%s: %w", s.path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	for _, id := range ids {
 		s.ids[id] = true
@@ -51,17 +58,36 @@ func LoadStars(dir string) (*Stars, error) {
 	return s, nil
 }
 
-// Has reports whether id is starred.
-func (s *Stars) Has(id string) bool { return s.ids[id] }
+// Has reports whether id is in the set.
+func (s *Set) Has(id string) bool { return s.ids[id] }
 
-// Toggle stars or unstars id and saves the set. When saving fails the change still holds for
+// Toggle adds or removes id and saves the set. When saving fails the change still holds for
 // this run.
-func (s *Stars) Toggle(id string) error {
+func (s *Set) Toggle(id string) error {
 	if s.ids[id] {
 		delete(s.ids, id)
 	} else {
 		s.ids[id] = true
 	}
+	return s.save()
+}
+
+// Retain drops the ids keep rejects, saving the set when any were dropped.
+func (s *Set) Retain(keep func(id string) bool) error {
+	dropped := false
+	for id := range s.ids {
+		if !keep(id) {
+			delete(s.ids, id)
+			dropped = true
+		}
+	}
+	if !dropped {
+		return nil
+	}
+	return s.save()
+}
+
+func (s *Set) save() error {
 	ids := make([]string, 0, len(s.ids))
 	for id := range s.ids {
 		ids = append(ids, id)

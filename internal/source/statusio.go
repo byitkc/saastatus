@@ -152,6 +152,7 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 		}
 		state, status, at := i.latest()
 		incidents = append(incidents, Incident{
+			ID:        i.ID,
 			Name:      strings.TrimSpace(i.Name),
 			Status:    statusioStates[state],
 			Impact:    string(statusioIndicators[status]),
@@ -162,6 +163,7 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 	for _, m := range r.Maintenance.Active {
 		_, _, at := m.latest()
 		incidents = append(incidents, Incident{
+			ID:        m.ID,
 			Name:      strings.TrimSpace(m.Name),
 			Status:    "in_progress",
 			Impact:    string(Maintenance),

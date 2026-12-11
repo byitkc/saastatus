@@ -60,7 +60,7 @@ func TestListSectionsStarsAndFold(t *testing.T) {
 	for _, s := range statuses {
 		cfg.Sources = append(cfg.Sources, s.Entry)
 	}
-	m := New(cfg, nil, nil, stars)
+	m := New(cfg, nil, nil, stars, emptySet(t))
 	next, _ := m.Update(polledMsg{statuses: statuses, at: time.Now()})
 	m = next.(Model)
 
@@ -110,5 +110,140 @@ func TestListSectionsStarsAndFold(t *testing.T) {
 	m = press(t, m, "c")
 	if got := lines(m); got[len(got)-2] != ">Ops1" {
 		t.Fatalf("after unfolding from the header: %q", got)
+	}
+}
+
+func emptySet(t *testing.T) *state.Set {
+	t.Helper()
+	s, err := state.LoadHidden(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func pressCode(t *testing.T, m Model, code rune) Model {
+	t.Helper()
+	next, _ := m.Update(tea.KeyPressMsg{Code: code})
+	return next.(Model)
+}
+
+// shown describes the selected page's shown incidents by id, ">" on the details cursor.
+func shown(m Model) []string {
+	st, _ := m.current()
+	incs, _ := m.shownIncidents(st)
+	var out []string
+	for i, inc := range incs {
+		if m.focus && i == m.incident {
+			out = append(out, ">"+inc.ID)
+		} else {
+			out = append(out, inc.ID)
+		}
+	}
+	return out
+}
+
+func TestIncidentNavigationAndHiding(t *testing.T) {
+	crit := st("Crit", source.Critical, "")
+	for _, id := range []string{"a", "b", "c"} {
+		crit.Incidents = append(crit.Incidents, source.Incident{ID: id, Name: "Incident " + id, URL: "https://Crit/" + id})
+	}
+	ops := st("Ops", source.None, "")
+	dir := t.TempDir()
+	hidden, err := state.LoadHidden(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Sources: []source.Entry{crit.Entry, ops.Entry}}
+	m := New(cfg, nil, nil, emptySet(t), hidden)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+	poll := func(statuses ...source.Status) {
+		t.Helper()
+		next, _ := m.Update(polledMsg{statuses: statuses, at: time.Now()})
+		m = next.(Model)
+	}
+	poll(crit, ops)
+	check := func(step string, want ...string) {
+		t.Helper()
+		if got := shown(m); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: got %q, want %q", step, got, want)
+		}
+	}
+
+	m = pressCode(t, m, tea.KeyTab)
+	check("tab", ">a", "b", "c")
+	m = press(t, m, "j")
+	check("down", "a", ">b", "c")
+
+	// Hiding drops the incident and lands on the next one; the hide is saved.
+	m = press(t, m, "x")
+	check("hide b", "a", ">c")
+	if reloaded, _ := state.LoadHidden(dir); !reloaded.Has(incidentKey(crit, crit.Incidents[1])) {
+		t.Fatal("hiding b was not saved")
+	}
+	m = press(t, m, "j")
+	check("down past the end", "a", ">c")
+	m = press(t, m, "g")
+	check("top", ">a", "c")
+	m = press(t, m, "G")
+	check("bottom", "a", ">c")
+
+	// Revealing keeps the cursor on its incident; x on a revealed one unhides it.
+	m = press(t, m, "H")
+	check("reveal", "a", "b", ">c")
+	m = press(t, press(t, m, "k"), "x")
+	m = press(t, m, "H")
+	check("unhide b, conceal", "a", ">b", "c")
+	m = press(t, m, "x")
+	check("hide b again", "a", ">c")
+
+	// esc gives the list the keyboard back: j moves the list, not the incidents.
+	m = pressCode(t, m, tea.KeyEscape)
+	if m.focus {
+		t.Fatal("esc kept the focus on the incidents")
+	}
+
+	// A failed check keeps the hide; a check that no longer reports b forgets it.
+	poll(st("Crit", source.Unknown, "HTTP 500"), ops)
+	if !hidden.Has(incidentKey(crit, crit.Incidents[1])) {
+		t.Fatal("a failed check pruned b")
+	}
+	poll(crit, ops)
+	check("b still hidden", "a", "c")
+	resolved := crit
+	resolved.Incidents = []source.Incident{crit.Incidents[0], crit.Incidents[2]}
+	poll(resolved, ops)
+	if reloaded, _ := state.LoadHidden(dir); reloaded.Has(incidentKey(crit, crit.Incidents[1])) {
+		t.Fatal("b was not pruned once resolved")
+	}
+
+	// A page without incidents can't take the keyboard.
+	m = press(t, m, "G")
+	m = pressCode(t, m, tea.KeyTab)
+	if m.focus {
+		t.Fatal("tab focused a page without incidents")
+	}
+}
+
+func TestIncidentCursorFollowsPolls(t *testing.T) {
+	crit := st("Crit", source.Critical, "")
+	crit.Incidents = []source.Incident{{ID: "a"}, {ID: "b"}}
+	m := New(config.Config{Sources: []source.Entry{crit.Entry}}, nil, nil, emptySet(t), emptySet(t))
+	next, _ := m.Update(polledMsg{statuses: []source.Status{crit}, at: time.Now()})
+	m = press(t, pressCode(t, next.(Model), tea.KeyTab), "j")
+
+	// A new incident above b keeps the cursor on b.
+	crit.Incidents = []source.Incident{{ID: "new"}, {ID: "a"}, {ID: "b"}}
+	next, _ = m.Update(polledMsg{statuses: []source.Status{crit}, at: time.Now()})
+	m = next.(Model)
+	if got := shown(m); !reflect.DeepEqual(got, []string{"new", "a", ">b"}) {
+		t.Fatalf("after a new incident: %q", got)
+	}
+	// Every incident resolving returns the keyboard to the list.
+	crit.Incidents, crit.Indicator = nil, source.None
+	next, _ = m.Update(polledMsg{statuses: []source.Status{crit}, at: time.Now()})
+	if next.(Model).focus {
+		t.Fatal("focus kept with no incidents left")
 	}
 }

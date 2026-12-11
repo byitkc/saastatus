@@ -34,6 +34,7 @@ type summary struct {
 }
 
 type summaryIncident struct {
+	ID         string `json:"id"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Impact     string `json:"impact"`
@@ -101,6 +102,7 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 			affected = append(affected, qualified(c.Name, c.GroupID))
 		}
 		incidents = append(incidents, Incident{
+			ID:         i.ID,
 			Name:       i.Name,
 			Status:     i.Status,
 			Impact:     i.Impact,
