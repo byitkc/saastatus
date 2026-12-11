@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestStarsPersist(t *testing.T) {
@@ -66,5 +67,26 @@ func TestRetainSavesOnlyWhenDropping(t *testing.T) {
 	}
 	if !reloaded.Has("keep") || reloaded.Has("drop") {
 		t.Errorf("reloaded = %v", reloaded.ids)
+	}
+}
+
+func TestSettingsPersist(t *testing.T) {
+	dir := t.TempDir()
+	s, err := LoadSettings(dir)
+	if err != nil || s.Interval != 0 {
+		t.Fatalf("fresh settings: %+v, %v", s, err)
+	}
+	if err := s.SetInterval(150 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadSettings(dir)
+	if err != nil || reloaded.Interval != 150*time.Second {
+		t.Fatalf("reloaded: %+v, %v", reloaded, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"interval": "soon"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSettings(dir); err == nil {
+		t.Error("a bad interval should be an error")
 	}
 }

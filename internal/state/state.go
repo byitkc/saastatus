@@ -1,5 +1,5 @@
-// Package state is what saastatus keeps between runs: starred pages and hidden incidents here,
-// notification state in package notify. All of it lives in Dir.
+// Package state is what saastatus keeps between runs: starred pages, hidden incidents and TUI
+// settings here, notification state in package notify. All of it lives in Dir.
 package state
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 )
 
 // Dir is $XDG_STATE_HOME/saastatus, else ~/.local/state/saastatus.
@@ -94,6 +95,53 @@ func (s *Set) save() error {
 	}
 	sort.Strings(ids)
 	data, err := json.MarshalIndent(ids, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(s.path, append(data, '\n'), 0o644)
+}
+
+// Settings are choices made in the TUI, saved as settings.json.
+type Settings struct {
+	path string
+	// Interval is the check interval last chosen with +/-; zero when none was.
+	Interval time.Duration
+}
+
+type settingsFile struct {
+	Interval string `json:"interval,omitempty"`
+}
+
+// LoadSettings reads the settings saved in dir; none are saved yet when the file doesn't exist.
+func LoadSettings(dir string) (*Settings, error) {
+	s := &Settings{path: filepath.Join(dir, "settings.json")}
+	data, err := os.ReadFile(s.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f settingsFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, fmt.Errorf("%s: %w", s.path, err)
+	}
+	if f.Interval != "" {
+		if s.Interval, err = time.ParseDuration(f.Interval); err != nil {
+			return nil, fmt.Errorf("%s: %w", s.path, err)
+		}
+	}
+	return s, nil
+}
+
+// SetInterval saves d as the check interval. When saving fails the change still holds for
+// this run.
+func (s *Settings) SetInterval(d time.Duration) error {
+	s.Interval = d
+	data, err := json.MarshalIndent(settingsFile{Interval: d.String()}, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -37,12 +37,15 @@ Select the folded Operational line to see which pages it holds. Stars are saved 
 | `s` | Star or unstar the selected page |
 | `c` | Fold or unfold the Operational section (`enter` on its folded line does too) |
 | `r` | Check every page now |
+| `+`/`-` | Check every page 30s less/more often, from 1m to 10m; the next check moves to match |
 | `o`/`enter` | Open the selected status page |
 | `1`–`9` | Open that incident |
 | `tab` | Select the page's incidents (below) |
 | `H` | Show or leave out hidden incidents |
 | `?` | All keys |
 | `q` | Quit |
+
+The interval chosen with `+`/`-` is saved in `$XDG_STATE_HOME/saastatus/settings.json` and replaces the config's `interval` from then on; the status line shows the interval in use.
 
 ### Incidents
 
@@ -63,7 +66,7 @@ Hiding only tidies the details: the page keeps its status and section, and still
 `~/.config/saastatus/config.yaml` (your OS's config directory elsewhere). The first run writes a starter file there.
 
 ```yaml
-interval: 5m      # how often every page is checked; minimum 30s
+interval: 5m      # how often every page is checked, 1m to 10m, until +/- in the TUI saves another
 timeout: 15s      # per-page check timeout
 
 notifications:

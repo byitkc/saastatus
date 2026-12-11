@@ -1,6 +1,7 @@
 # saastatus configuration.
 
-# How often every status page is checked (Go duration: 30s, 5m, 1h). Minimum 30s.
+# How often every status page is checked (Go duration: 1m, 2m30s, 5m), from 1m to 10m. Once +/-
+# in the TUI changes it, the saved interval is used instead.
 interval: 5m
 # How long one page's check may take before it shows as an error.
 timeout: 15s

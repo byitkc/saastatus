@@ -24,6 +24,7 @@ type keyMap struct {
 	Up, Down, Top, Bottom   key.Binding
 	ScrollUp, ScrollDown    key.Binding
 	Refresh, Open, Incident key.Binding
+	Slower, Faster          key.Binding
 	Star, Fold              key.Binding
 	// Focus gives the details pane's incidents the keyboard; Back returns it to the list.
 	Focus, Back                key.Binding
@@ -40,7 +41,7 @@ func (k keyMap) FullHelp() [][]key.Binding {
 		{k.Up, k.Down, k.Top, k.Bottom},
 		{k.ScrollUp, k.ScrollDown},
 		{k.Star, k.Fold},
-		{k.Refresh, k.Open, k.Incident},
+		{k.Refresh, k.Slower, k.Faster, k.Open, k.Incident},
 		{k.Focus, k.Reveal},
 		{k.Help, k.Quit},
 	}
@@ -54,6 +55,8 @@ var keys = keyMap{
 	ScrollUp:     key.NewBinding(key.WithKeys("pgup", "ctrl+u"), key.WithHelp("pgup", "scroll details up")),
 	ScrollDown:   key.NewBinding(key.WithKeys("pgdown", "ctrl+d"), key.WithHelp("pgdn", "scroll details down")),
 	Refresh:      key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
+	Slower:       key.NewBinding(key.WithKeys("+", "="), key.WithHelp("+", "check less often")),
+	Faster:       key.NewBinding(key.WithKeys("-"), key.WithHelp("-", "check more often")),
 	Open:         key.NewBinding(key.WithKeys("o", "enter"), key.WithHelp("o", "open page")),
 	Incident:     key.NewBinding(key.WithKeys("1", "2", "3", "4", "5", "6", "7", "8", "9"), key.WithHelp("1-9", "open incident")),
 	Star:         key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "star")),
@@ -88,6 +91,7 @@ type Model struct {
 	notifier *notify.Notifier // nil when notifications are off
 	stars    *state.Set
 	hidden   *state.Set // hidden incident keys, from incidentKey
+	settings *state.Settings
 
 	statuses []source.Status // in list order
 	items    []listItem      // the list's lines, from rebuild
@@ -127,14 +131,18 @@ type (
 	warningMsg struct{ err error }
 )
 
-// New builds the model; notifier may be nil.
-func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, stars, hidden *state.Set) Model {
+// New builds the model; notifier may be nil. A saved interval replaces cfg's.
+func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, stars, hidden *state.Set, settings *state.Settings) Model {
+	if settings.Interval != 0 {
+		cfg.Interval = config.ClampInterval(settings.Interval)
+	}
 	m := Model{
 		cfg:      cfg,
 		checker:  checker,
 		notifier: notifier,
 		stars:    stars,
 		hidden:   hidden,
+		settings: settings,
 		now:      time.Now(),
 		spinner:  spinner.New(spinner.WithSpinner(spinner.Points)),
 		help:     help.New(),
@@ -222,8 +230,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		_, inc, _ := m.selectedIncident()
 		m.setStatuses(msg.statuses)
 		m.syncIncident(inc.ID)
-		gen := m.gen
-		cmds := []tea.Cmd{tea.Tick(m.cfg.Interval, func(time.Time) tea.Msg { return pollMsg{gen: gen} })}
+		cmds := []tea.Cmd{m.schedule()}
 		if m.notifier != nil {
 			notifier, statuses := m.notifier, msg.statuses
 			cmds = append(cmds, func() tea.Msg {
@@ -252,6 +259,34 @@ func (m Model) poll() (tea.Model, tea.Cmd) {
 	m.gen++
 	m.polling = true
 	return m, m.startPoll()
+}
+
+// schedule is the timer for the next poll at m.nextAt; it fires for poll m.gen only.
+func (m Model) schedule() tea.Cmd {
+	gen := m.gen
+	return tea.Tick(m.nextAt.Sub(m.now), func(time.Time) tea.Msg { return pollMsg{gen: gen} })
+}
+
+// setInterval changes and saves the check interval, kept within bounds, and reschedules the
+// next check from the last one: one already due runs now.
+func (m Model) setInterval(d time.Duration) (tea.Model, tea.Cmd) {
+	d = config.ClampInterval(d)
+	if d == m.cfg.Interval {
+		return m, nil
+	}
+	m.cfg.Interval = d
+	if err := m.settings.SetInterval(d); err != nil {
+		m.warning = oneLine("interval not saved: " + err.Error())
+	}
+	if m.polling || !m.polled {
+		return m, nil // the poll under way schedules the next one
+	}
+	m.nextAt = m.polledAt.Add(d)
+	if !m.nextAt.After(m.now) {
+		return m.poll()
+	}
+	m.gen++ // the old timer no longer fires
+	return m, m.schedule()
 }
 
 // handleIncidentKey handles the keys the details pane takes while it has the keyboard; false
@@ -311,6 +346,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if !m.polling {
 			return m.poll()
 		}
+	case key.Matches(msg, keys.Slower):
+		return m.setInterval(m.cfg.Interval + config.IntervalStep)
+	case key.Matches(msg, keys.Faster):
+		return m.setInterval(m.cfg.Interval - config.IntervalStep)
 	case key.Matches(msg, keys.Fold):
 		m.toggleOperational()
 	case key.Matches(msg, keys.Focus):
