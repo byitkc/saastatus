@@ -127,6 +127,7 @@ func parseRailway(body []byte, baseURL string) (Report, error) {
 		}
 		raise(impact)
 		r.Incidents = append(r.Incidents, Incident{
+			ID:         "incident/" + i.Slug,
 			Name:       strings.TrimSpace(i.Title),
 			Status:     strings.ToLower(i.Status),
 			Impact:     string(impact),
@@ -147,6 +148,7 @@ func parseRailway(body []byte, baseURL string) (Report, error) {
 		}
 		raise(Maintenance)
 		r.Incidents = append(r.Incidents, Incident{
+			ID:         "maintenance/" + m.Slug,
 			Name:       strings.TrimSpace(m.Title),
 			Status:     "in_progress",
 			Impact:     string(Maintenance),

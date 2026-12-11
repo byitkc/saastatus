@@ -46,7 +46,7 @@ func TestParseSummaryAffected(t *testing.T) {
 			{"id": "c3", "name": "Login", "status": "major_outage", "group": false, "group_id": "g2"},
 			{"id": "c4", "name": "Workers", "status": "degraded_performance", "group": null, "group_id": null}
 		],
-		"incidents": [{"name": "SSL Delays", "status": "identified", "impact": "minor",
+		"incidents": [{"id": "inc1", "name": "SSL Delays", "status": "identified", "impact": "minor",
 			"shortlink": "https://stspg.io/abc", "updated_at": "2026-12-10T12:00:00.123Z",
 			"components": [{"name": "Login", "group_id": "g2"}, {"name": "Workers", "group_id": null}]}],
 		"scheduled_maintenances": [
@@ -68,7 +68,7 @@ func TestParseSummaryAffected(t *testing.T) {
 	if len(r.Incidents) != 2 {
 		t.Fatalf("incidents = %+v", r.Incidents)
 	}
-	if got := r.Incidents[0]; got.URL != "https://stspg.io/abc" || !got.UpdatedAt.Equal(mustTime(t, "2026-12-10T12:00:00.123Z")) ||
+	if got := r.Incidents[0]; got.ID != "inc1" || got.URL != "https://stspg.io/abc" || !got.UpdatedAt.Equal(mustTime(t, "2026-12-10T12:00:00.123Z")) ||
 		!reflect.DeepEqual(got.Components, []string{"Partner Portal / Login", "Workers"}) {
 		t.Errorf("incident = %+v", got)
 	}
@@ -125,7 +125,9 @@ func TestParseStatusio(t *testing.T) {
 			 "datetime_open": "2026-12-10T10:00:00Z", "messages": [
 				{"state": 100, "status": 400, "datetime": "2026-12-10T10:00:00Z"},
 				{"state": 200, "status": 500, "datetime": "2026-12-10T12:00:00Z"}]},
-			{"_id": "old", "name": "Resolved last week", "current_active": false, "messages": []}
+			{"_id": "old", "name": "Resolved last week", "current_active": false, "messages": []},
+			{"_id": "stale", "name": "Resolved but still active", "current_active": true, "messages": [
+				{"state": 400, "status": 100, "datetime": "2026-03-03T08:54:00Z"}]}
 		],
 		"maintenance": {
 			"active": [{"_id": "m1", "name": "Database upgrade", "messages": []}],
@@ -143,9 +145,11 @@ func TestParseStatusio(t *testing.T) {
 		t.Errorf("components = %+v", r.Components)
 	}
 	wantIncidents := []Incident{
-		{Name: "Automate availability", Status: "identified", Impact: "critical",
-			URL: base + "/pages/incident/" + statusioID + "/abc", UpdatedAt: mustTime(t, "2026-12-10T12:00:00Z")},
-		{Name: "Database upgrade", Status: "in_progress", Impact: "maintenance", URL: base},
+		{
+			ID: "abc", Name: "Automate availability", Status: "identified", Impact: "critical",
+			URL: base + "/pages/incident/" + statusioID + "/abc", UpdatedAt: mustTime(t, "2026-12-10T12:00:00Z"),
+		},
+		{ID: "m1", Name: "Database upgrade", Status: "in_progress", Impact: "maintenance", URL: base},
 	}
 	if !reflect.DeepEqual(r.Incidents, wantIncidents) {
 		t.Errorf("incidents = %+v", r.Incidents)
@@ -212,8 +216,10 @@ func TestParsePost(t *testing.T) {
 	r, err = parsePost([]byte(`{"Status": "Service degradation",
 		"Title": " Users may be unable to access Exchange Online ",
 		"LastUpdatedTime": "2026-12-10T17:22:00.828136+00:00"}`), m365)
-	want := []Incident{{Name: "Users may be unable to access Exchange Online", Status: "Service degradation",
-		Impact: "major", URL: "https://status.cloud.microsoft", UpdatedAt: mustTime(t, "2026-12-10T17:22:00.828136+00:00")}}
+	want := []Incident{{
+		ID: "Users may be unable to access Exchange Online", Name: "Users may be unable to access Exchange Online", Status: "Service degradation",
+		Impact: "major", URL: "https://status.cloud.microsoft", UpdatedAt: mustTime(t, "2026-12-10T17:22:00.828136+00:00"),
+	}}
 	if err != nil || r.Indicator != Major || !reflect.DeepEqual(r.Incidents, want) {
 		t.Errorf("degraded: %+v, %v", r, err)
 	}

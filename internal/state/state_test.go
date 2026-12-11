@@ -39,3 +39,32 @@ func TestLoadStarsRejectsCorruptFile(t *testing.T) {
 		t.Error("a corrupt stars.json should be an error")
 	}
 }
+
+func TestRetainSavesOnlyWhenDropping(t *testing.T) {
+	dir := t.TempDir()
+	s, err := LoadHidden(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Retain(func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hidden.json")); !os.IsNotExist(err) {
+		t.Fatalf("retaining an empty set wrote a file: %v", err)
+	}
+	for _, id := range []string{"keep", "drop"} {
+		if err := s.Toggle(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Retain(func(id string) bool { return id == "keep" }); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadHidden(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.Has("keep") || reloaded.Has("drop") {
+		t.Errorf("reloaded = %v", reloaded.ids)
+	}
+}

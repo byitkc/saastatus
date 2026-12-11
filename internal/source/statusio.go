@@ -45,9 +45,15 @@ var statusioStates = map[int]string{
 	100: "investigating",
 	200: "identified",
 	300: "monitoring",
+	400: "resolved",
 }
 
-const statusioOperational = 100
+const (
+	statusioOperational = 100
+	// statusioResolved is the incident state of a resolving update. The API can keep such an
+	// incident current_active.
+	statusioResolved = 400
+)
 
 var (
 	statusioPageID = regexp.MustCompile(`statuspage_id\s*:\s*["']([a-f0-9]{24})["']`)
@@ -151,7 +157,11 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 			continue
 		}
 		state, status, at := i.latest()
+		if state == statusioResolved {
+			continue
+		}
 		incidents = append(incidents, Incident{
+			ID:        i.ID,
 			Name:      strings.TrimSpace(i.Name),
 			Status:    statusioStates[state],
 			Impact:    string(statusioIndicators[status]),
@@ -162,6 +172,7 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 	for _, m := range r.Maintenance.Active {
 		_, _, at := m.latest()
 		incidents = append(incidents, Incident{
+			ID:        m.ID,
 			Name:      strings.TrimSpace(m.Name),
 			Status:    "in_progress",
 			Impact:    string(Maintenance),

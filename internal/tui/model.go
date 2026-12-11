@@ -25,11 +25,14 @@ type keyMap struct {
 	ScrollUp, ScrollDown    key.Binding
 	Refresh, Open, Incident key.Binding
 	Star, Fold              key.Binding
-	Help, Quit              key.Binding
+	// Focus gives the details pane's incidents the keyboard; Back returns it to the list.
+	Focus, Back                key.Binding
+	OpenIncident, Hide, Reveal key.Binding
+	Help, Quit                 key.Binding
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Star, k.Fold, k.Refresh, k.Open, k.Incident, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Star, k.Fold, k.Refresh, k.Open, k.Focus, k.Help, k.Quit}
 }
 
 func (k keyMap) FullHelp() [][]key.Binding {
@@ -38,24 +41,30 @@ func (k keyMap) FullHelp() [][]key.Binding {
 		{k.ScrollUp, k.ScrollDown},
 		{k.Star, k.Fold},
 		{k.Refresh, k.Open, k.Incident},
+		{k.Focus, k.Reveal},
 		{k.Help, k.Quit},
 	}
 }
 
 var keys = keyMap{
-	Up:         key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "up")),
-	Down:       key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
-	Top:        key.NewBinding(key.WithKeys("home", "g"), key.WithHelp("g", "top")),
-	Bottom:     key.NewBinding(key.WithKeys("end", "G"), key.WithHelp("G", "bottom")),
-	ScrollUp:   key.NewBinding(key.WithKeys("pgup", "ctrl+u"), key.WithHelp("pgup", "scroll details up")),
-	ScrollDown: key.NewBinding(key.WithKeys("pgdown", "ctrl+d"), key.WithHelp("pgdn", "scroll details down")),
-	Refresh:    key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
-	Open:       key.NewBinding(key.WithKeys("o", "enter"), key.WithHelp("o", "open page")),
-	Incident:   key.NewBinding(key.WithKeys("1", "2", "3", "4", "5", "6", "7", "8", "9"), key.WithHelp("1-9", "open incident")),
-	Star:       key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "star")),
-	Fold:       key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "fold operational")),
-	Help:       key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "more keys")),
-	Quit:       key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
+	Up:           key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "up")),
+	Down:         key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
+	Top:          key.NewBinding(key.WithKeys("home", "g"), key.WithHelp("g", "top")),
+	Bottom:       key.NewBinding(key.WithKeys("end", "G"), key.WithHelp("G", "bottom")),
+	ScrollUp:     key.NewBinding(key.WithKeys("pgup", "ctrl+u"), key.WithHelp("pgup", "scroll details up")),
+	ScrollDown:   key.NewBinding(key.WithKeys("pgdown", "ctrl+d"), key.WithHelp("pgdn", "scroll details down")),
+	Refresh:      key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "refresh")),
+	Open:         key.NewBinding(key.WithKeys("o", "enter"), key.WithHelp("o", "open page")),
+	Incident:     key.NewBinding(key.WithKeys("1", "2", "3", "4", "5", "6", "7", "8", "9"), key.WithHelp("1-9", "open incident")),
+	Star:         key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "star")),
+	Fold:         key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "fold operational")),
+	Focus:        key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "incidents")),
+	Back:         key.NewBinding(key.WithKeys("tab", "esc"), key.WithHelp("tab/esc", "back to list")),
+	OpenIncident: key.NewBinding(key.WithKeys("o", "enter"), key.WithHelp("o", "open incident")),
+	Hide:         key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "hide/unhide")),
+	Reveal:       key.NewBinding(key.WithKeys("H"), key.WithHelp("H", "show hidden")),
+	Help:         key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "more keys")),
+	Quit:         key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 }
 
 // operationalKey selects the folded operational section's header.
@@ -77,7 +86,8 @@ type Model struct {
 	cfg      config.Config
 	checker  *source.Checker
 	notifier *notify.Notifier // nil when notifications are off
-	stars    *state.Stars
+	stars    *state.Set
+	hidden   *state.Set // hidden incident keys, from incidentKey
 
 	statuses []source.Status // in list order
 	items    []listItem      // the list's lines, from rebuild
@@ -86,6 +96,10 @@ type Model struct {
 	cursor   int             // index into items of the selected item; -1 when nothing is
 	offset   int             // first visible line of the list
 	scroll   int             // first visible line of the details
+
+	focus      bool // the details pane's incidents have the keyboard
+	incident   int  // index into the selected page's shown incidents of the details cursor
+	showHidden bool // hidden incidents are listed too
 
 	polling  bool
 	polled   bool
@@ -114,12 +128,13 @@ type (
 )
 
 // New builds the model; notifier may be nil.
-func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, stars *state.Stars) Model {
+func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, stars, hidden *state.Set) Model {
 	m := Model{
 		cfg:      cfg,
 		checker:  checker,
 		notifier: notifier,
 		stars:    stars,
+		hidden:   hidden,
 		now:      time.Now(),
 		spinner:  spinner.New(spinner.WithSpinner(spinner.Points)),
 		help:     help.New(),
@@ -201,7 +216,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.warning = "" // a warning lasts until the next poll's notifications
 		m.polledAt, m.now = msg.at, msg.at
 		m.nextAt = msg.at.Add(m.cfg.Interval)
+		if err := m.pruneHidden(msg.statuses); err != nil {
+			m.warning = oneLine("hidden incidents not saved: " + err.Error())
+		}
+		_, inc, _ := m.selectedIncident()
 		m.setStatuses(msg.statuses)
+		m.syncIncident(inc.ID)
 		gen := m.gen
 		cmds := []tea.Cmd{tea.Tick(m.cfg.Interval, func(time.Time) tea.Msg { return pollMsg{gen: gen} })}
 		if m.notifier != nil {
@@ -234,7 +254,39 @@ func (m Model) poll() (tea.Model, tea.Cmd) {
 	return m, m.startPoll()
 }
 
+// handleIncidentKey handles the keys the details pane takes while it has the keyboard; false
+// leaves msg to the list.
+func (m Model) handleIncidentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
+	switch {
+	case key.Matches(msg, keys.Back):
+		m.focus = false
+	case key.Matches(msg, keys.Up):
+		m.moveIncident(m.incident - 1)
+	case key.Matches(msg, keys.Down):
+		m.moveIncident(m.incident + 1)
+	case key.Matches(msg, keys.Top):
+		m.moveIncident(0)
+	case key.Matches(msg, keys.Bottom):
+		st, _ := m.current()
+		m.moveIncident(len(st.Incidents)) // clamped to the last shown one
+	case key.Matches(msg, keys.OpenIncident):
+		if _, inc, ok := m.selectedIncident(); ok {
+			return m, openURL(inc.URL), true
+		}
+	case key.Matches(msg, keys.Hide):
+		m.toggleHidden()
+	default:
+		return m, nil, false
+	}
+	return m, nil, true
+}
+
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.focus {
+		if next, cmd, ok := m.handleIncidentKey(msg); ok {
+			return next, cmd
+		}
+	}
 	switch {
 	case key.Matches(msg, keys.Quit):
 		return m, tea.Quit
@@ -261,6 +313,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case key.Matches(msg, keys.Fold):
 		m.toggleOperational()
+	case key.Matches(msg, keys.Focus):
+		m.focusIncidents()
+	case key.Matches(msg, keys.Reveal):
+		m.toggleReveal()
 	case key.Matches(msg, keys.Open):
 		if m.selected == operationalKey {
 			m.toggleOperational()
@@ -276,9 +332,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case key.Matches(msg, keys.Incident):
 		st, ok := m.current()
+		shown, _ := m.shownIncidents(st)
 		n := int(msg.String()[0] - '1')
-		if ok && n < len(st.Incidents) {
-			return m, openURL(st.Incidents[n].URL)
+		if ok && n < len(shown) {
+			return m, openURL(shown[n].URL)
 		}
 	}
 	return m, nil
@@ -352,7 +409,7 @@ func (m *Model) selectItem(i int) {
 		return
 	}
 	if m.items[i].key != m.selected {
-		m.scroll = 0
+		m.scroll, m.focus, m.incident = 0, false, 0
 	}
 	m.cursor, m.selected = i, m.items[i].key
 	m.clampScroll()

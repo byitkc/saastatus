@@ -38,8 +38,24 @@ Select the folded Operational line to see which pages it holds. Stars are saved 
 | `r` | Check every page now |
 | `o`/`enter` | Open the selected status page |
 | `1`–`9` | Open that incident |
+| `tab` | Select the page's incidents (below) |
+| `H` | Show or leave out hidden incidents |
 | `?` | All keys |
 | `q` | Quit |
+
+### Incidents
+
+`tab` moves the keyboard to the details pane's incidents; the pane's border turns pink.
+
+| Key | Action |
+|---|---|
+| `↑`/`k`, `↓`/`j`, `g`, `G` | Move through the incidents (the details scroll to follow) |
+| `o`/`enter` | Open the selected incident |
+| `x` | Hide the selected incident, or unhide it while hidden ones are shown |
+| `H` | Show or leave out hidden incidents |
+| `tab`/`esc` | Back to the list |
+
+Hiding only tidies the details: the page keeps its status and section, and still notifies. Hidden incidents are left out of `--once`'s report too, and saved in `$XDG_STATE_HOME/saastatus/hidden.json`; one is forgotten once its page stops reporting it.
 
 ## Configuration
 

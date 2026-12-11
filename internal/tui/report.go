@@ -11,8 +11,9 @@ import (
 )
 
 // PrintReport writes statuses as a coloured plain-text report for --once, in the TUI's sections:
-// starred first, then by status, with the operational section folded onto one line.
-func PrintReport(w io.Writer, statuses []source.Status, stars *state.Stars, dark bool) error {
+// starred first, then by status, with the operational section folded onto one line. Hidden
+// incidents are left out and counted.
+func PrintReport(w io.Writer, statuses []source.Status, stars, hidden *state.Set, dark bool) error {
 	s := newStyles(dark)
 	statuses = order(statuses, stars.Has)
 	nameW := 0
@@ -36,14 +37,14 @@ func PrintReport(w io.Writer, statuses []source.Status, stars *state.Stars, dark
 			continue
 		}
 		for _, st := range statuses[sec.start:sec.end] {
-			printStatus(&b, s, st, nameW)
+			printStatus(&b, s, st, hidden, nameW)
 		}
 	}
 	_, err := lipgloss.Fprint(w, b.String())
 	return err
 }
 
-func printStatus(b *strings.Builder, s styles, st source.Status, nameW int) {
+func printStatus(b *strings.Builder, s styles, st source.Status, hidden *state.Set, nameW int) {
 	tone := lipgloss.NewStyle().Foreground(s.tone(st)).Bold(true)
 	detail := st.Description
 	if st.Error != "" {
@@ -54,8 +55,16 @@ func printStatus(b *strings.Builder, s styles, st source.Status, nameW int) {
 		s.name.Bold(true).Width(nameW).Render(st.Name),
 		tone.Width(labelWidth).Render(label(st)),
 		detail)
+	hiddenN := 0
 	for _, inc := range st.Incidents {
+		if hidden.Has(incidentKey(st, inc)) {
+			hiddenN++
+			continue
+		}
 		fmt.Fprintf(b, "    %s %s\n", s.key.Render("›"), lipgloss.NewStyle().Foreground(s.cyan).Render(inc.Name))
+	}
+	if hiddenN > 0 {
+		fmt.Fprintf(b, "    %s\n", s.mutedTxt.Render(fmt.Sprintf("%d hidden incident%s", hiddenN, plural(hiddenN))))
 	}
 	if n := len(st.Components); n > 0 {
 		names := make([]string, 0, min(n, 5))
