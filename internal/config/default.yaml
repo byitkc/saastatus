@@ -1,0 +1,30 @@
+# saastatus configuration.
+
+# How often every status page is checked (Go duration: 30s, 5m, 1h). Minimum 30s.
+interval: 5m
+# How long one page's check may take before it shows as an error.
+timeout: 15s
+
+# What happens when a page's status changes (degraded, outage, maintenance, recovered).
+notifications:
+  desktop: true   # desktop notification
+  sound: true     # play a chime
+  # Sound files to play instead of the bundled chimes:
+  # alert_sound: /path/to/alert.wav
+  # recovery_sound: /path/to/recovery.wav
+
+# The status pages to watch. Each needs a url; kind defaults to statuspage, and name overrides the
+# page's own name.
+#
+#   statuspage  Atlassian Statuspage, read from <url>/api/v2/summary.json
+#   statusio    Status.io hosted page, e.g. https://status.connectwise.com
+#   microsoft   https://status.cloud.microsoft/m365 (default) or /azure; only widespread outages
+sources:
+  - url: https://www.githubstatus.com
+  - url: https://www.cloudflarestatus.com
+  - kind: statusio
+    url: https://status.connectwise.com
+  - kind: microsoft
+    url: https://status.cloud.microsoft/m365
+  - kind: microsoft
+    url: https://status.cloud.microsoft/azure

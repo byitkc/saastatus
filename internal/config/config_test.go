@@ -1,0 +1,87 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/byitkc/saastatus/internal/source"
+)
+
+func TestParseSources(t *testing.T) {
+	cfg, err := Parse([]byte(`
+interval: 2m
+sources:
+  - url: https://a.test/
+  - kind: StatusPage
+    url: https://b.test
+  - kind: rss
+    url: https://c.test/feed
+    name: " Feed "
+  - url: https://a.test
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []source.Entry{
+		{ID: "statuspage https://a.test", Kind: "statuspage", URL: "https://a.test"},
+		{ID: "statuspage https://b.test", Kind: "statuspage", URL: "https://b.test"},
+		{ID: "rss https://c.test/feed", Kind: "rss", URL: "https://c.test/feed", DisplayName: "Feed"},
+	}
+	if !reflect.DeepEqual(cfg.Sources, want) {
+		t.Errorf("sources = %+v", cfg.Sources)
+	}
+	if cfg.Interval != 2*time.Minute || cfg.Timeout != defaultTimeout {
+		t.Errorf("interval %s, timeout %s", cfg.Interval, cfg.Timeout)
+	}
+}
+
+func TestParseDefaults(t *testing.T) {
+	cfg, err := Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{Interval: defaultInterval, Timeout: defaultTimeout, Notifications: Notifications{Desktop: true, Sound: true}}
+	if !reflect.DeepEqual(cfg, want) {
+		t.Errorf("got %+v", cfg)
+	}
+	cfg, err = Parse([]byte("notifications:\n  desktop: false\n  alert_sound: ~/a.wav\n"))
+	if err != nil || cfg.Notifications != (Notifications{Desktop: false, Sound: true, AlertSound: "~/a.wav"}) {
+		t.Errorf("got %+v, %v", cfg.Notifications, err)
+	}
+}
+
+func TestParseRejects(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"unknown key":    {"interavl: 5m\n", "interavl"},
+		"short interval": {"interval: 10s\n", "below"},
+		"bad duration":   {"interval: soon\n", "soon"},
+		"zero timeout":   {"timeout: 0s\n", "positive"},
+		"missing url":    {"sources:\n  - kind: statusio\n", "sources[0]: url is required"},
+		"not http":       {"sources:\n  - url: status.example.test\n", "not an http(s) URL"},
+	} {
+		if _, err := Parse([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want it to mention %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestLoadOrCreateWritesDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "config.yaml")
+	cfg, created, err := LoadOrCreate(path)
+	if err != nil || !created {
+		t.Fatalf("created %v, err %v", created, err)
+	}
+	if len(cfg.Sources) == 0 || cfg.Sources[0].Kind != source.DefaultKind {
+		t.Errorf("default sources = %+v", cfg.Sources)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != string(Default) {
+		t.Errorf("written file differs: %v", err)
+	}
+	if _, created, err := LoadOrCreate(path); err != nil || created {
+		t.Errorf("second load: created %v, err %v", created, err)
+	}
+}

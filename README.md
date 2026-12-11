@@ -1,0 +1,67 @@
+# saastatus
+
+A terminal status board for SaaS and cloud provider status pages, built with [Bubble Tea](https://github.com/charmbracelet/bubbletea). It lists every configured page worst first, shows the selected page's incidents and affected components, re-checks them on an interval, and raises a desktop notification and a chime when a page's status changes.
+
+A Go port of the [Cloud Status Orca plugin](https://github.com/byitkc/orca-cloudstatus).
+
+```sh
+go install github.com/byitkc/saastatus@latest
+saastatus                  # the TUI
+saastatus --once           # check every page once, print a report and exit
+saastatus --config path    # use another config file
+```
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `↑`/`k`, `↓`/`j`, `g`, `G` | Move through the list |
+| `pgup`/`ctrl+u`, `pgdn`/`ctrl+d` | Scroll the details |
+| `r` | Check every page now |
+| `o`/`enter` | Open the selected status page |
+| `1`–`9` | Open that incident |
+| `?` | All keys |
+| `q` | Quit |
+
+## Configuration
+
+`~/.config/saastatus/config.yaml` (your OS's config directory elsewhere). The first run writes a starter file there.
+
+```yaml
+interval: 5m      # how often every page is checked; minimum 30s
+timeout: 15s      # per-page check timeout
+
+notifications:
+  desktop: true   # desktop notification on each status change
+  sound: true     # chime on each status change
+  # alert_sound: /path/to/alert.wav       replaces the bundled falling chime
+  # recovery_sound: /path/to/recovery.wav replaces the bundled rising chime
+
+sources:
+  - url: https://www.githubstatus.com     # kind defaults to statuspage
+  - kind: statusio
+    url: https://status.connectwise.com
+  - kind: microsoft
+    url: https://status.cloud.microsoft/m365
+    name: M365                            # optional; replaces the page's own name
+```
+
+Unknown keys are errors, so typos don't go unnoticed. A repeated `kind` + `url` keeps its first entry.
+
+| Kind | Format | What saastatus reads |
+|---|---|---|
+| `statuspage` (default) | [Atlassian Statuspage](https://www.atlassian.com/software/statuspage) | `<url>/api/v2/summary.json` |
+| `statusio` | [Status.io](https://status.io) | the page id from `<url>`'s HTML, then `https://api.status.io/1.0/status/<page id>` |
+| `microsoft` | [Microsoft service health](https://status.cloud.microsoft) | `/api/posts/<card>` for `/m365` (default) or `/azure` |
+
+Microsoft's public page only posts widespread outages; incidents for a single service (Exchange Online, Teams, …) appear only in your tenant's Service health. A source with any other kind shows as an error on its row.
+
+## Notifications
+
+A page notifies when it degrades (including on the first check, if it is already degraded), when it changes between degraded states (minor → major), and when it recovers. A page that can't be checked shows its error but never notifies. The last notified state is kept in `$XDG_STATE_HOME/saastatus/state.json` (`~/.local/state/saastatus/` by default), so restarting doesn't repeat notifications.
+
+Chimes play with `pw-play`, `paplay` or `aplay` on Linux, `afplay` on macOS and PowerShell on Windows (WAV only). Notification and sound failures show in the status line.
+
+## Adding a format
+
+Each format implements `source.Adapter` (`internal/source/source.go`): `Check(ctx, url)` returns the page's name, indicator, description, affected components and incidents, or an error. Add a file in `internal/source/` and register it in `NewChecker`.

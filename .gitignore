@@ -1,0 +1,4 @@
+/saastatus
+.worktrees/
+# The Orca plugin this was ported from; its own repository.
+/orca-cloudstatus/
