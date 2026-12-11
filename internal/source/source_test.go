@@ -125,7 +125,9 @@ func TestParseStatusio(t *testing.T) {
 			 "datetime_open": "2026-12-10T10:00:00Z", "messages": [
 				{"state": 100, "status": 400, "datetime": "2026-12-10T10:00:00Z"},
 				{"state": 200, "status": 500, "datetime": "2026-12-10T12:00:00Z"}]},
-			{"_id": "old", "name": "Resolved last week", "current_active": false, "messages": []}
+			{"_id": "old", "name": "Resolved last week", "current_active": false, "messages": []},
+			{"_id": "stale", "name": "Resolved but still active", "current_active": true, "messages": [
+				{"state": 400, "status": 100, "datetime": "2026-03-03T08:54:00Z"}]}
 		],
 		"maintenance": {
 			"active": [{"_id": "m1", "name": "Database upgrade", "messages": []}],
