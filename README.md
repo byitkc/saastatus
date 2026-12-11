@@ -6,6 +6,7 @@ A Go port of the [Cloud Status Orca plugin](https://github.com/byitkc/orca-cloud
 
 ```sh
 go install github.com/byitkc/saastatus@latest   # or download a build from the GitHub Releases page
+make install               # from a clone: build and install to ~/.local/bin/saastatus (BINDIR=… to change)
 saastatus                  # the TUI
 saastatus --once           # check every page once, print a report and exit
 saastatus --config path    # use another config file
