@@ -47,6 +47,7 @@ func run() error {
 	}
 	path := flag.String("config", defaultPath, "config file; created with example sources if missing")
 	once := flag.Bool("once", false, "check every page once, print the results and exit")
+	asJSON := flag.Bool("json", false, "print the last saved check as JSON and exit; with --once, check first")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -85,10 +86,20 @@ func run() error {
 
 	if *once {
 		statuses := checker.CheckAll(context.Background(), cfg.Sources)
-		if err := tui.PrintReport(os.Stdout, statuses, stars, hidden, lipgloss.HasDarkBackground(os.Stdin, os.Stdout)); err != nil {
+		at := time.Now()
+		if *asJSON {
+			err = tui.WriteJSON(os.Stdout, at, statuses, stars, hidden)
+		} else {
+			err = tui.PrintReport(os.Stdout, statuses, stars, hidden, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
+		}
+		if err != nil {
 			return err
 		}
-		return snapshot.Save(time.Now(), statuses)
+		return snapshot.Save(at, statuses)
+	}
+	if *asJSON {
+		statuses, _ := snapshot.Restore(cfg.Sources)
+		return tui.WriteJSON(os.Stdout, snapshot.CheckedAt, statuses, stars, hidden)
 	}
 
 	var notifier *notify.Notifier

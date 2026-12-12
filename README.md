@@ -9,6 +9,8 @@ go install github.com/byitkc/saastatus@latest   # or download a build from the G
 make install               # from a clone: build and install to ~/.local/bin/saastatus (BINDIR=… to change)
 saastatus                  # the TUI
 saastatus --once           # check every page once, print a report and exit
+saastatus --json           # print the last saved check as JSON and exit, without checking
+saastatus --once --json    # check every page once, print it as JSON and exit
 saastatus --config path    # use another config file
 saastatus --version
 ```
@@ -48,6 +50,43 @@ Select the folded Operational line to see which pages it holds. Stars are saved 
 The interval chosen with `+`/`-` is saved in `$XDG_STATE_HOME/saastatus/settings.json` and replaces the config's `interval` from then on; the status line shows the interval in use.
 
 Every check's results and time (the TUI's and `--once`'s) are saved in `$XDG_STATE_HOME/saastatus/statuses.json`. The TUI starts with them on screen and keeps the schedule: the next check runs once the interval has passed since the saved one, or right away when a page was added, renamed or refiltered in the config since.
+
+### JSON output
+
+`--json` prints the last saved check without touching the network, so a status bar can run it as often as it likes while the TUI (or a scheduled `--once`) keeps it current; `checked_at` says how old it is. `--once --json` checks first. Pages come in the TUI's order and hidden incidents are left out, as in `--once`'s report.
+
+```jsonc
+{
+  "checked_at": "2026-12-12T10:24:35.59-06:00",  // null before the first check
+  "summary": {
+    "indicator": "major",          // worst of none, maintenance, minor, major, critical
+    "text": "2 issues",            // as the TUI's header says it; "Not checked yet" before the first check
+    "issues": 2,                   // pages degraded or under maintenance
+    "unreachable": 0               // pages whose check failed
+  },
+  "pages": [
+    {
+      "id": "statuspage https://www.githubstatus.com",
+      "name": "GitHub",
+      "url": "https://www.githubstatus.com",
+      "section": "degraded",       // starred, critical, degraded, info, unreachable, operational, checking
+      "indicator": "major",        // none, minor, major, critical, maintenance, unknown (failed or not checked yet)
+      "label": "Major",
+      "description": "Partial System Outage",
+      "error": "HTTP 500",         // only when the check failed
+      "starred": false,
+      "components": [{ "name": "Actions", "status": "partial_outage" }],
+      "incidents": [{
+        "id": "…", "name": "…", "status": "investigating", "impact": "major", "url": "…",
+        "updated_at": "…",         // omitted when the page doesn't say
+        "components": ["Actions"]
+      }],
+      "hidden_incidents": 0,       // hidden with x
+      "filtered": 0                // left out by the source's components filter
+    }
+  ]
+}
+```
 
 ### Incidents
 

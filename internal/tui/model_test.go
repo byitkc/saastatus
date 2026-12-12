@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -247,6 +249,87 @@ func TestIntervalKeys(t *testing.T) {
 	// A saved interval replaces the config's on the next run.
 	if m := New(config.Config{Interval: 5 * time.Minute}, nil, nil, emptySet(t), emptySet(t), settings, emptySnapshot(t)); m.cfg.Interval != 90*time.Second {
 		t.Fatalf("restored interval = %s", m.cfg.Interval)
+	}
+}
+
+func TestWriteJSON(t *testing.T) {
+	crit := st("Crit", source.Critical, "")
+	crit.Incidents = []source.Incident{{ID: "a", Name: "A"}, {ID: "b", Name: "B", UpdatedAt: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}}
+	crit.Components = []source.Component{{Name: "API", Status: "major_outage"}}
+	ops, down, maint := st("Ops", source.None, ""), st("Down", source.Unknown, "HTTP 500"), st("Maint", source.Maintenance, "")
+	stars, hidden := emptySet(t), emptySet(t)
+	if err := stars.Toggle(ops.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := hidden.Toggle(incidentKey(crit, crit.Incidents[0])); err != nil {
+		t.Fatal(err)
+	}
+
+	var b strings.Builder
+	at := time.Date(2026, 12, 12, 9, 30, 0, 0, time.UTC)
+	if err := WriteJSON(&b, at, []source.Status{down, maint, crit, ops}, stars, hidden); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		CheckedAt *time.Time `json:"checked_at"`
+		Summary   struct {
+			Indicator   string
+			Text        string
+			Issues      int
+			Unreachable int
+		}
+		Pages []struct {
+			Name, Section, Indicator, Label, Error string
+			Starred                                bool
+			Components                             []struct{ Name, Status string }
+			Incidents                              []struct {
+				ID        string
+				UpdatedAt *time.Time `json:"updated_at"`
+			}
+			HiddenIncidents int `json:"hidden_incidents"`
+		}
+	}
+	if err := json.Unmarshal([]byte(b.String()), &got); err != nil {
+		t.Fatalf("%v in\n%s", err, b.String())
+	}
+	if got.CheckedAt == nil || !got.CheckedAt.Equal(at) {
+		t.Errorf("checked_at = %v", got.CheckedAt)
+	}
+	if s := got.Summary; s.Indicator != "critical" || s.Text != "2 issues" || s.Issues != 2 || s.Unreachable != 1 {
+		t.Errorf("summary = %+v", s)
+	}
+	var order []string
+	for _, p := range got.Pages {
+		order = append(order, p.Name+" "+p.Section)
+	}
+	if want := []string{"Ops starred", "Crit critical", "Maint info", "Down unreachable"}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("pages = %q, want %q", order, want)
+	}
+	if p := got.Pages[0]; !p.Starred || p.Indicator != "none" || p.Label != "Operational" || p.Incidents == nil || p.Components == nil {
+		t.Errorf("starred page = %+v", p)
+	}
+	c := got.Pages[1]
+	if c.HiddenIncidents != 1 || len(c.Incidents) != 1 || c.Incidents[0].ID != "b" || c.Incidents[0].UpdatedAt == nil {
+		t.Errorf("incidents = %+v, hidden %d", c.Incidents, c.HiddenIncidents)
+	}
+	if len(c.Components) != 1 || c.Components[0].Status != "major_outage" {
+		t.Errorf("components = %+v", c.Components)
+	}
+	if d := got.Pages[3]; d.Error != "HTTP 500" || d.Label != "Error" {
+		t.Errorf("failed page = %+v", d)
+	}
+
+	// Before any check: checked_at is null and every page is still checking.
+	b.Reset()
+	if err := WriteJSON(&b, time.Time{}, []source.Status{source.Pending(ops.Entry)}, emptySet(t), hidden); err != nil {
+		t.Fatal(err)
+	}
+	got.CheckedAt = &at
+	if err := json.Unmarshal([]byte(b.String()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.CheckedAt != nil || got.Pages[0].Section != "checking" || got.Summary.Text != "Not checked yet" || got.Summary.Unreachable != 0 {
+		t.Errorf("unchecked: checked_at %v, %+v, %+v", got.CheckedAt, got.Summary, got.Pages[0])
 	}
 }
 

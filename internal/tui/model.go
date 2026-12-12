@@ -504,30 +504,55 @@ func (m Model) summary() (string, color.Color) {
 	if !m.polled {
 		return "Checking…", m.styles.purple
 	}
-	issues, failed, severe := 0, 0, false
-	for _, s := range m.statuses {
+	t := tallyOf(m.statuses)
+	switch {
+	case t.worst == source.Major || t.worst == source.Critical:
+		return t.text(), m.styles.critical
+	case t.issues > 0:
+		return t.text(), m.styles.minor
+	case t.failed > 0:
+		return t.text(), m.styles.unknown
+	default:
+		return t.text(), m.styles.ok
+	}
+}
+
+// tally sums statuses up: the pages with an issue (maintenance included), the ones whose check
+// failed, and the worst indicator of the ones checked.
+type tally struct {
+	issues, failed int
+	worst          source.Indicator
+}
+
+func tallyOf(statuses []source.Status) tally {
+	t := tally{worst: source.None}
+	for _, s := range statuses {
 		switch s.Indicator {
 		case source.None:
+			continue
 		case source.Unknown:
-			failed++
-		case source.Major, source.Critical:
-			severe = true
-			issues++
-		default:
-			issues++
+			if s.Error != "" {
+				t.failed++
+			}
+			continue
+		}
+		t.issues++
+		if s.Indicator.Rank() < t.worst.Rank() {
+			t.worst = s.Indicator
 		}
 	}
+	return t
+}
+
+// text is the tally as the header shows it.
+func (t tally) text() string {
 	switch {
-	case issues > 0:
-		text := fmt.Sprintf("%d issue%s", issues, plural(issues))
-		if severe {
-			return text, m.styles.critical
-		}
-		return text, m.styles.minor
-	case failed > 0:
-		return fmt.Sprintf("%d unreachable", failed), m.styles.unknown
+	case t.issues > 0:
+		return fmt.Sprintf("%d issue%s", t.issues, plural(t.issues))
+	case t.failed > 0:
+		return fmt.Sprintf("%d unreachable", t.failed)
 	default:
-		return "All operational", m.styles.ok
+		return "All operational"
 	}
 }
 
