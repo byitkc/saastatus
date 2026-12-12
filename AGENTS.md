@@ -14,9 +14,11 @@ A Go CLI that checks SaaS/cloud status pages (Atlassian Statuspage, Status.io, M
 | `saastatus --json` | You need the current state, fast and often (status bars, polling). Prints the last saved check. | no | nothing (besides the starter config, below) |
 | `saastatus --once --json` | You need fresh data and can wait for the network. | yes, once | `statuses.json` |
 | `saastatus --once` | A human-readable, coloured text report. Don't parse it; use `--json`. | yes, once | `statuses.json` |
-| `saastatus --version` | Version check. | no | nothing |
+|`saastatus --version`|Version check.|no|nothing|
+| `saastatus-kind URL...` | Finding the `kind` for a new config entry. Prints a pasteable `- kind: … / url: …` entry per URL; exit 1 (reason on stderr) when a URL matches no format. | yes, once | nothing |
 
-- Build or install: `go build -o saastatus .` or `make install` (puts it in `~/.local/bin`). `go run . --json` works from a clone.
+- Build or install: `go build -o saastatus .` or `make install` (puts both binaries in `~/.local/bin`). `go run . --json` and `go run ./cmd/saastatus-kind URL` work from a clone.
+- Every config source needs a `kind`; a missing one is a config error (exit 1). An unsupported kind only warns on stderr and shows as an error on that page.
 - `--config path` picks another config file. With no flag, it's `~/.config/saastatus/config.yaml`; if that is missing, the first run writes a starter config there and says so on stderr.
 - A `--once` run takes at most the config's `timeout` (default 15s), because every page is checked concurrently.
 - Exit status is 0 even when pages are down or unreachable: read the output for that. Non-zero (1) means saastatus itself failed (bad config, corrupt state file, I/O error); the reason is on stderr, prefixed `saastatus:`.
@@ -105,4 +107,4 @@ go test ./...
 govulncheck ./... # or: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
-Layout: `main.go` (flags), `internal/config` (YAML), `internal/source` (one adapter per status page format), `internal/state` (files in the state dir), `internal/notify`, `internal/tui` (TUI, `--once` text report, `--json` output in `json.go`).
+Layout: `main.go` (flags), `cmd/saastatus-kind` (kind finder), `internal/config` (YAML), `internal/source` (one adapter per status page format), `internal/state` (files in the state dir), `internal/notify`, `internal/tui` (TUI, `--once` text report, `--json` output in `json.go`).

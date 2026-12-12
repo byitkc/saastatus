@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -61,6 +62,10 @@ func run() error {
 	}
 	if created {
 		fmt.Fprintln(os.Stderr, "saastatus: wrote a starter config to", *path)
+	}
+	for _, kind := range cfg.UnknownKinds {
+		fmt.Fprintf(os.Stderr, "saastatus: warning: %s: unknown source kind %q, its pages show as errors (supported: %s)\n",
+			*path, kind, strings.Join(source.Kinds(), ", "))
 	}
 	checker := source.NewChecker(&http.Client{}, cfg.Timeout)
 	dir, err := state.Dir()
