@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +47,9 @@ type Config struct {
 	Notifications Notifications
 	// Sources are the pages to watch, without duplicates, in file order.
 	Sources []source.Entry
+	// UnknownKinds are the sources' kinds without an adapter, once each, in file order. Their
+	// pages show as errors.
+	UnknownKinds []string
 }
 
 // Notifications configures what happens when a page's status changes.
@@ -148,16 +151,20 @@ func Parse(data []byte) (Config, error) {
 
 	seen := map[string]bool{}
 	for i, s := range f.Sources {
-		raw := strings.TrimRight(strings.TrimSpace(s.URL), "/")
-		if raw == "" {
+		if strings.TrimSpace(s.URL) == "" {
 			return Config{}, fmt.Errorf("sources[%d]: url is required", i)
 		}
-		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return Config{}, fmt.Errorf("sources[%d]: %q is not an http(s) URL", i, s.URL)
+		raw, err := source.NormalizeURL(s.URL)
+		if err != nil {
+			return Config{}, fmt.Errorf("sources[%d]: %w", i, err)
 		}
 		kind := strings.ToLower(strings.TrimSpace(s.Kind))
 		if kind == "" {
-			kind = source.DefaultKind
+			return Config{}, fmt.Errorf("sources[%d]: kind is required, one of %s (saastatus-kind %s finds it)",
+				i, strings.Join(source.Kinds(), ", "), raw)
+		}
+		if !source.Supported(kind) && !slices.Contains(cfg.UnknownKinds, kind) {
+			cfg.UnknownKinds = append(cfg.UnknownKinds, kind)
 		}
 		filter, err := source.NewFilter(s.Components)
 		if err != nil {

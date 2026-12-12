@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -53,6 +54,18 @@ func (s statuspage) Check(ctx context.Context, url string) (Report, error) {
 		return Report{}, err
 	}
 	return parseSummary(body, base)
+}
+
+func (s statuspage) Detect(ctx context.Context, url string) error {
+	body, err := get(ctx, s.client, strings.TrimSuffix(url, summaryPath)+summaryPath, "application/json")
+	if err != nil {
+		return err
+	}
+	var doc summary
+	if json.Unmarshal(body, &doc) != nil || doc.Status.Indicator == "" {
+		return errors.New("Not a Statuspage summary.json")
+	}
+	return nil
 }
 
 // parseSummary reads a summary.json body served for the page at baseURL.

@@ -104,12 +104,23 @@ func (m Model) render() string {
 func (m Model) header() string {
 	text, c := m.summary()
 	title := " " + m.styles.gradient("☁  saastatus") + m.styles.mutedTxt.Render("  status pages at a glance")
-	pill := m.styles.badge(text, c)
-	gap := m.width - lipgloss.Width(title) - lipgloss.Width(pill) - 1
+	right := m.styles.badge(text, c)
+	if kinds := m.cfg.UnknownKinds; len(kinds) > 0 {
+		warn := "⚠ unknown kind: "
+		if len(kinds) > 1 {
+			warn = "⚠ unknown kinds: "
+		}
+		// Shown before the pill when it fits beside the title, truncated to the room left.
+		if room := m.width - lipgloss.Width(title) - lipgloss.Width(right) - 3; room >= 10 {
+			warn = ansi.Truncate(warn+strings.Join(kinds, ", "), room, "…")
+			right = lipgloss.NewStyle().Foreground(m.styles.major).Render(warn) + " " + right
+		}
+	}
+	gap := m.width - lipgloss.Width(title) - lipgloss.Width(right) - 1
 	if gap < 1 {
 		return ansi.Truncate(title, m.width, "…")
 	}
-	return title + strings.Repeat(" ", gap) + pill
+	return title + strings.Repeat(" ", gap) + right
 }
 
 func (m Model) listPanel(w, h int) string {
