@@ -47,6 +47,8 @@ Select the folded Operational line to see which pages it holds. Stars are saved 
 
 The interval chosen with `+`/`-` is saved in `$XDG_STATE_HOME/saastatus/settings.json` and replaces the config's `interval` from then on; the status line shows the interval in use.
 
+Every check's results and time (the TUI's and `--once`'s) are saved in `$XDG_STATE_HOME/saastatus/statuses.json`. The TUI starts with them on screen and keeps the schedule: the next check runs once the interval has passed since the saved one, or right away when a page was added, renamed or refiltered in the config since.
+
 ### Incidents
 
 `tab` moves the keyboard to the details pane's incidents; the pane's border turns pink.

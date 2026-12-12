@@ -1,5 +1,6 @@
-// Package state is what saastatus keeps between runs: starred pages, hidden incidents and TUI
-// settings here, notification state in package notify. All of it lives in Dir.
+// Package state is what saastatus keeps between runs: starred pages, hidden incidents, TUI
+// settings and the last check's statuses here, notification state in package notify. All of it
+// lives in Dir.
 package state
 
 import (
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/byitkc/saastatus/internal/source"
 )
 
 // Dir is $XDG_STATE_HOME/saastatus, else ~/.local/state/saastatus.
@@ -102,6 +105,104 @@ func (s *Set) save() error {
 		return err
 	}
 	return os.WriteFile(s.path, append(data, '\n'), 0o644)
+}
+
+// Snapshot is the last check of every page and when it ran, saved as statuses.json.
+type Snapshot struct {
+	path string
+	// CheckedAt is when the saved check ran; zero when none is saved.
+	CheckedAt time.Time
+	statuses  map[string]savedStatus // by source id
+}
+
+type snapshotFile struct {
+	CheckedAt time.Time     `json:"checked_at"`
+	Statuses  []savedStatus `json:"statuses"`
+}
+
+// savedStatus is a Status without its Filter, which doesn't serialize; Filter keeps the
+// filter's String to tell whether the source's filter changed since.
+type savedStatus struct {
+	ID          string        `json:"id"`
+	DisplayName string        `json:"display_name,omitempty"`
+	Filter      string        `json:"filter,omitempty"`
+	Report      source.Report `json:"report"`
+	Error       string        `json:"error,omitempty"`
+}
+
+// LoadSnapshot reads the statuses saved in dir; none are saved yet when the file doesn't exist.
+func LoadSnapshot(dir string) (*Snapshot, error) {
+	s := &Snapshot{path: filepath.Join(dir, "statuses.json"), statuses: map[string]savedStatus{}}
+	data, err := os.ReadFile(s.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f snapshotFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, fmt.Errorf("%s: %w", s.path, err)
+	}
+	s.CheckedAt = f.CheckedAt
+	for _, st := range f.Statuses {
+		s.statuses[st.ID] = st
+	}
+	return s, nil
+}
+
+// Restore returns a status per entry, in entry order: the saved one when the entry is
+// configured as it was when saved, else source.Pending. complete reports whether every entry
+// had one.
+func (s *Snapshot) Restore(entries []source.Entry) (statuses []source.Status, complete bool) {
+	statuses = make([]source.Status, len(entries))
+	complete = !s.CheckedAt.IsZero()
+	for i, e := range entries {
+		saved, ok := s.statuses[e.ID]
+		if !ok || saved.DisplayName != e.DisplayName || saved.Filter != e.Filter.String() {
+			statuses[i] = source.Pending(e)
+			complete = false
+			continue
+		}
+		statuses[i] = source.Status{Entry: e, Report: saved.Report, Error: saved.Error}
+	}
+	return statuses, complete
+}
+
+// Save replaces the saved statuses with statuses, checked at at. The file is replaced
+// atomically, so quitting mid-save never leaves it corrupt. When saving fails the snapshot
+// still holds for this run.
+func (s *Snapshot) Save(at time.Time, statuses []source.Status) error {
+	s.CheckedAt = at
+	s.statuses = make(map[string]savedStatus, len(statuses))
+	f := snapshotFile{CheckedAt: at, Statuses: make([]savedStatus, len(statuses))}
+	for i, st := range statuses {
+		saved := savedStatus{ID: st.ID, DisplayName: st.DisplayName, Filter: st.Filter.String(), Report: st.Report, Error: st.Error}
+		f.Statuses[i] = saved
+		s.statuses[st.ID] = saved
+	}
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".statuses-*.json")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(append(data, '\n'))
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), s.path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
+	return err
 }
 
 // Settings are choices made in the TUI, saved as settings.json.

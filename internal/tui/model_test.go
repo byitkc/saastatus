@@ -60,7 +60,7 @@ func TestListSectionsStarsAndFold(t *testing.T) {
 	for _, s := range statuses {
 		cfg.Sources = append(cfg.Sources, s.Entry)
 	}
-	m := New(cfg, nil, nil, stars, emptySet(t), emptySettings(t))
+	m := New(cfg, nil, nil, stars, emptySet(t), emptySettings(t), emptySnapshot(t))
 	next, _ := m.Update(polledMsg{statuses: statuses, at: time.Now()})
 	m = next.(Model)
 
@@ -131,6 +131,72 @@ func emptySettings(t *testing.T) *state.Settings {
 	return s
 }
 
+func emptySnapshot(t *testing.T) *state.Snapshot {
+	t.Helper()
+	s, err := state.LoadSnapshot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestSnapshotRestoresStatusesAndTiming(t *testing.T) {
+	dir := t.TempDir()
+	crit, ops := st("Crit", source.Critical, ""), st("Ops", source.None, "")
+	cfg := config.Config{Interval: 5 * time.Minute, Sources: []source.Entry{crit.Entry, ops.Entry}}
+	first := New(cfg, nil, nil, emptySet(t), emptySet(t), emptySettings(t), func() *state.Snapshot {
+		s, err := state.LoadSnapshot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}())
+	checked := time.Now().Add(-2 * time.Minute).Round(0)
+	first.Update(polledMsg{statuses: []source.Status{crit, ops}, at: checked})
+
+	relaunch := func(cfg config.Config) Model {
+		t.Helper()
+		s, err := state.LoadSnapshot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return New(cfg, nil, nil, emptySet(t), emptySet(t), emptySettings(t), s)
+	}
+
+	// Relaunched within the interval: the saved statuses show and the next check keeps its time.
+	m := relaunch(cfg)
+	if m.polling || !m.polled || !m.polledAt.Equal(checked) || !m.nextAt.Equal(checked.Add(5*time.Minute)) {
+		t.Fatalf("relaunch: polling %v, polled %v, checked %s, next %s", m.polling, m.polled, m.polledAt, m.nextAt)
+	}
+	want := []string{"# CRITICAL 1", ">Crit", "# OPERATIONAL 1"}
+	if got := lines(m); !reflect.DeepEqual(got, want) {
+		t.Fatalf("restored list:\n got %q\nwant %q", got, want)
+	}
+
+	// Relaunched after the interval: the saved statuses show while checking now.
+	cfg.Interval = time.Minute
+	if m := relaunch(cfg); !m.polling || !m.polled || !reflect.DeepEqual(lines(m), want) {
+		t.Fatalf("overdue relaunch: polling %v, polled %v, list %q", m.polling, m.polled, lines(m))
+	}
+
+	// A page added or reconfigured since has nothing saved: check now, keeping the others.
+	cfg.Interval = 5 * time.Minute
+	added := st("New", source.None, "")
+	cfg.Sources = append(cfg.Sources, added.Entry)
+	m = relaunch(cfg)
+	if !m.polling || m.polled {
+		t.Fatalf("relaunch with a new page: polling %v, polled %v", m.polling, m.polled)
+	}
+	if got := m.statuses[0]; got.ID != crit.ID || got.Indicator != source.Critical {
+		t.Fatalf("saved page not restored beside the new one: %+v", got)
+	}
+	renamed := crit.Entry
+	renamed.DisplayName = "Renamed"
+	if m := relaunch(config.Config{Interval: 5 * time.Minute, Sources: []source.Entry{renamed, ops.Entry}}); !m.polling {
+		t.Fatal("a renamed page kept its saved status")
+	}
+}
+
 func TestIntervalKeys(t *testing.T) {
 	dir := t.TempDir()
 	settings, err := state.LoadSettings(dir)
@@ -139,7 +205,7 @@ func TestIntervalKeys(t *testing.T) {
 	}
 	ops := st("Ops", source.None, "")
 	// The config's interval holds until +/- saves another.
-	m := New(config.Config{Interval: 2 * time.Minute, Sources: []source.Entry{ops.Entry}}, nil, nil, emptySet(t), emptySet(t), settings)
+	m := New(config.Config{Interval: 2 * time.Minute, Sources: []source.Entry{ops.Entry}}, nil, nil, emptySet(t), emptySet(t), settings, emptySnapshot(t))
 	at := time.Now()
 	next, _ := m.Update(polledMsg{statuses: []source.Status{ops}, at: at})
 	m = next.(Model)
@@ -179,7 +245,7 @@ func TestIntervalKeys(t *testing.T) {
 	}
 
 	// A saved interval replaces the config's on the next run.
-	if m := New(config.Config{Interval: 5 * time.Minute}, nil, nil, emptySet(t), emptySet(t), settings); m.cfg.Interval != 90*time.Second {
+	if m := New(config.Config{Interval: 5 * time.Minute}, nil, nil, emptySet(t), emptySet(t), settings, emptySnapshot(t)); m.cfg.Interval != 90*time.Second {
 		t.Fatalf("restored interval = %s", m.cfg.Interval)
 	}
 }
@@ -225,7 +291,7 @@ func TestIncidentNavigationAndHiding(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Sources: []source.Entry{crit.Entry, ops.Entry}}
-	m := New(cfg, nil, nil, emptySet(t), hidden, emptySettings(t))
+	m := New(cfg, nil, nil, emptySet(t), hidden, emptySettings(t), emptySnapshot(t))
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m = next.(Model)
 	poll := func(statuses ...source.Status) {
@@ -299,7 +365,7 @@ func TestIncidentNavigationAndHiding(t *testing.T) {
 func TestIncidentCursorFollowsPolls(t *testing.T) {
 	crit := st("Crit", source.Critical, "")
 	crit.Incidents = []source.Incident{{ID: "a"}, {ID: "b"}}
-	m := New(config.Config{Sources: []source.Entry{crit.Entry}}, nil, nil, emptySet(t), emptySet(t), emptySettings(t))
+	m := New(config.Config{Sources: []source.Entry{crit.Entry}}, nil, nil, emptySet(t), emptySet(t), emptySettings(t), emptySnapshot(t))
 	next, _ := m.Update(polledMsg{statuses: []source.Status{crit}, at: time.Now()})
 	m = press(t, pressCode(t, next.(Model), tea.KeyTab), "j")
 

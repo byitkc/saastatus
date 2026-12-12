@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -77,10 +78,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	snapshot, err := state.LoadSnapshot(dir)
+	if err != nil {
+		return err
+	}
 
 	if *once {
 		statuses := checker.CheckAll(context.Background(), cfg.Sources)
-		return tui.PrintReport(os.Stdout, statuses, stars, hidden, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
+		if err := tui.PrintReport(os.Stdout, statuses, stars, hidden, lipgloss.HasDarkBackground(os.Stdin, os.Stdout)); err != nil {
+			return err
+		}
+		return snapshot.Save(time.Now(), statuses)
 	}
 
 	var notifier *notify.Notifier
@@ -89,6 +97,6 @@ func run() error {
 			return err
 		}
 	}
-	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, stars, hidden, settings)).Run()
+	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, stars, hidden, settings, snapshot)).Run()
 	return err
 }
