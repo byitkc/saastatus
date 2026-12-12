@@ -59,6 +59,14 @@ func (s styles) groupTone(g group) color.Color {
 	}
 }
 
+// id is the group's name in --json output.
+func (g group) id() string {
+	if g == groupStarred {
+		return "starred"
+	}
+	return strings.ToLower(g.title())
+}
+
 // groupOf is the section st is listed in: starred pages are pinned above every status.
 func groupOf(st source.Status, starred bool) group {
 	if starred {

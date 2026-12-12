@@ -31,6 +31,19 @@ func NewFilter(patterns []string) (*Filter, error) {
 	return f, nil
 }
 
+// String is the compiled patterns, one per line; "" for a nil Filter. Filters built from the
+// same patterns have the same String.
+func (f *Filter) String() string {
+	if f == nil {
+		return ""
+	}
+	exprs := make([]string, len(f.patterns))
+	for i, re := range f.patterns {
+		exprs[i] = re.String()
+	}
+	return strings.Join(exprs, "\n")
+}
+
 // Shows reports whether the component called name is shown.
 func (f *Filter) Shows(name string) bool {
 	if f == nil {

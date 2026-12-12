@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -46,6 +47,7 @@ func run() error {
 	}
 	path := flag.String("config", defaultPath, "config file; created with example sources if missing")
 	once := flag.Bool("once", false, "check every page once, print the results and exit")
+	asJSON := flag.Bool("json", false, "print the last saved check as JSON and exit; with --once, check first")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -77,10 +79,27 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	snapshot, err := state.LoadSnapshot(dir)
+	if err != nil {
+		return err
+	}
 
 	if *once {
 		statuses := checker.CheckAll(context.Background(), cfg.Sources)
-		return tui.PrintReport(os.Stdout, statuses, stars, hidden, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
+		at := time.Now()
+		if *asJSON {
+			err = tui.WriteJSON(os.Stdout, at, statuses, stars, hidden)
+		} else {
+			err = tui.PrintReport(os.Stdout, statuses, stars, hidden, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
+		}
+		if err != nil {
+			return err
+		}
+		return snapshot.Save(at, statuses)
+	}
+	if *asJSON {
+		statuses, _ := snapshot.Restore(cfg.Sources)
+		return tui.WriteJSON(os.Stdout, snapshot.CheckedAt, statuses, stars, hidden)
 	}
 
 	var notifier *notify.Notifier
@@ -89,6 +108,6 @@ func run() error {
 			return err
 		}
 	}
-	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, stars, hidden, settings)).Run()
+	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, stars, hidden, settings, snapshot)).Run()
 	return err
 }

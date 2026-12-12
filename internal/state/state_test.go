@@ -3,8 +3,11 @@ package state
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
+
+	"github.com/byitkc/saastatus/internal/source"
 )
 
 func TestStarsPersist(t *testing.T) {
@@ -67,6 +70,57 @@ func TestRetainSavesOnlyWhenDropping(t *testing.T) {
 	}
 	if !reloaded.Has("keep") || reloaded.Has("drop") {
 		t.Errorf("reloaded = %v", reloaded.ids)
+	}
+}
+
+func TestSnapshotPersist(t *testing.T) {
+	dir := t.TempDir()
+	s, err := LoadSnapshot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter, err := source.NewFilter([]string{"Europe*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := source.Entry{ID: "statuspage https://a.test", Kind: "statuspage", URL: "https://a.test", Filter: filter}
+	b := source.Entry{ID: "statusio https://b.test", Kind: "statusio", URL: "https://b.test", DisplayName: "B"}
+	if _, complete := s.Restore([]source.Entry{a}); complete {
+		t.Fatal("nothing saved yet, but restore is complete")
+	}
+	updated := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	statuses := []source.Status{
+		{Entry: a, Report: source.Report{Name: "A", Indicator: source.Major, Incidents: []source.Incident{{ID: "1", UpdatedAt: updated, Components: []string{"Europe / API"}}}}},
+		{Entry: b, Report: source.Report{Name: "B", Indicator: source.Unknown}, Error: "HTTP 500"},
+	}
+	at := time.Date(2026, 12, 12, 9, 30, 0, 0, time.UTC)
+	if err := s.Save(at, statuses); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := LoadSnapshot(dir)
+	if err != nil || !reloaded.CheckedAt.Equal(at) {
+		t.Fatalf("reloaded: %v, %v", reloaded, err)
+	}
+	got, complete := reloaded.Restore([]source.Entry{b, a})
+	if !complete || !reflect.DeepEqual(got, []source.Status{statuses[1], statuses[0]}) {
+		t.Fatalf("restored %v (complete %v)\nwant %v", got, complete, statuses)
+	}
+
+	// A source whose filter changed since gets a pending status.
+	other, _ := source.NewFilter([]string{"Asia*"})
+	changed := a
+	changed.Filter = other
+	got, complete = reloaded.Restore([]source.Entry{changed, b})
+	if complete || got[0].Error != "" || got[0].Indicator != source.Unknown || got[1].Error != "HTTP 500" {
+		t.Fatalf("restore with a changed filter: %v (complete %v)", got, complete)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "statuses.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSnapshot(dir); err == nil {
+		t.Error("a corrupt statuses.json should be an error")
 	}
 }
 

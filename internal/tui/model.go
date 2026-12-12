@@ -92,6 +92,7 @@ type Model struct {
 	stars    *state.Set
 	hidden   *state.Set // hidden incident keys, from incidentKey
 	settings *state.Settings
+	snapshot *state.Snapshot // the last check, saved for the next run
 
 	statuses []source.Status // in list order
 	items    []listItem      // the list's lines, from rebuild
@@ -131,8 +132,10 @@ type (
 	warningMsg struct{ err error }
 )
 
-// New builds the model; notifier may be nil. A saved interval replaces cfg's.
-func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, stars, hidden *state.Set, settings *state.Settings) Model {
+// New builds the model; notifier may be nil. A saved interval replaces cfg's. The snapshot's
+// statuses show until the first check; when it holds every page, that check waits until the
+// interval has passed since the snapshot's.
+func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, stars, hidden *state.Set, settings *state.Settings, snapshot *state.Snapshot) Model {
 	if settings.Interval != 0 {
 		cfg.Interval = config.ClampInterval(settings.Interval)
 	}
@@ -143,17 +146,21 @@ func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, 
 		stars:    stars,
 		hidden:   hidden,
 		settings: settings,
+		snapshot: snapshot,
 		now:      time.Now(),
 		spinner:  spinner.New(spinner.WithSpinner(spinner.Points)),
 		help:     help.New(),
-		polling:  true, // Init starts the first poll
+		polling:  true, // Init starts the first poll unless the snapshot's is still current
 	}
 	m.setStyles(true)
-	pending := make([]source.Status, 0, len(cfg.Sources))
-	for _, e := range cfg.Sources {
-		pending = append(pending, source.Pending(e))
+	statuses, complete := snapshot.Restore(cfg.Sources)
+	m.setStatuses(statuses)
+	if complete {
+		m.polled, m.polledAt = true, snapshot.CheckedAt
+		m.nextAt = m.polledAt.Add(m.cfg.Interval)
+		// A snapshot from the future means the clock went back: check now.
+		m.polling = !m.nextAt.After(m.now) || m.polledAt.After(m.now)
 	}
-	m.setStatuses(pending)
 	return m
 }
 
@@ -166,7 +173,11 @@ func (m *Model) setStyles(dark bool) {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.startPoll(), clock())
+	next := m.schedule()
+	if m.polling {
+		next = m.startPoll()
+	}
+	return tea.Batch(tea.RequestBackgroundColor, next, clock())
 }
 
 func clock() tea.Cmd {
@@ -226,6 +237,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.nextAt = msg.at.Add(m.cfg.Interval)
 		if err := m.pruneHidden(msg.statuses); err != nil {
 			m.warning = oneLine("hidden incidents not saved: " + err.Error())
+		}
+		if err := m.snapshot.Save(msg.at, msg.statuses); err != nil {
+			m.warning = oneLine("statuses not saved: " + err.Error())
 		}
 		_, inc, _ := m.selectedIncident()
 		m.setStatuses(msg.statuses)
@@ -490,30 +504,55 @@ func (m Model) summary() (string, color.Color) {
 	if !m.polled {
 		return "Checking…", m.styles.purple
 	}
-	issues, failed, severe := 0, 0, false
-	for _, s := range m.statuses {
+	t := tallyOf(m.statuses)
+	switch {
+	case t.worst == source.Major || t.worst == source.Critical:
+		return t.text(), m.styles.critical
+	case t.issues > 0:
+		return t.text(), m.styles.minor
+	case t.failed > 0:
+		return t.text(), m.styles.unknown
+	default:
+		return t.text(), m.styles.ok
+	}
+}
+
+// tally sums statuses up: the pages with an issue (maintenance included), the ones whose check
+// failed, and the worst indicator of the ones checked.
+type tally struct {
+	issues, failed int
+	worst          source.Indicator
+}
+
+func tallyOf(statuses []source.Status) tally {
+	t := tally{worst: source.None}
+	for _, s := range statuses {
 		switch s.Indicator {
 		case source.None:
+			continue
 		case source.Unknown:
-			failed++
-		case source.Major, source.Critical:
-			severe = true
-			issues++
-		default:
-			issues++
+			if s.Error != "" {
+				t.failed++
+			}
+			continue
+		}
+		t.issues++
+		if s.Indicator.Rank() < t.worst.Rank() {
+			t.worst = s.Indicator
 		}
 	}
+	return t
+}
+
+// text is the tally as the header shows it.
+func (t tally) text() string {
 	switch {
-	case issues > 0:
-		text := fmt.Sprintf("%d issue%s", issues, plural(issues))
-		if severe {
-			return text, m.styles.critical
-		}
-		return text, m.styles.minor
-	case failed > 0:
-		return fmt.Sprintf("%d unreachable", failed), m.styles.unknown
+	case t.issues > 0:
+		return fmt.Sprintf("%d issue%s", t.issues, plural(t.issues))
+	case t.failed > 0:
+		return fmt.Sprintf("%d unreachable", t.failed)
 	default:
-		return "All operational", m.styles.ok
+		return "All operational"
 	}
 }
 
