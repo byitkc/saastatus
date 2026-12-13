@@ -15,13 +15,17 @@ func TestParseSources(t *testing.T) {
 	cfg, err := Parse([]byte(`
 interval: 2m
 sources:
-  - url: https://a.test/
+  - kind: statuspage
+    url: https://a.test/
   - kind: StatusPage
     url: https://b.test
   - kind: rss
     url: https://c.test/feed
     name: " Feed "
-  - url: https://a.test
+  - kind: statuspage
+    url: https://a.test
+  - kind: RSS
+    url: https://d.test
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -30,9 +34,13 @@ sources:
 		{ID: "statuspage https://a.test", Kind: "statuspage", URL: "https://a.test"},
 		{ID: "statuspage https://b.test", Kind: "statuspage", URL: "https://b.test"},
 		{ID: "rss https://c.test/feed", Kind: "rss", URL: "https://c.test/feed", DisplayName: "Feed"},
+		{ID: "rss https://d.test", Kind: "rss", URL: "https://d.test"},
 	}
 	if !reflect.DeepEqual(cfg.Sources, want) {
 		t.Errorf("sources = %+v", cfg.Sources)
+	}
+	if !reflect.DeepEqual(cfg.UnknownKinds, []string{"rss"}) {
+		t.Errorf("unknown kinds = %v", cfg.UnknownKinds)
 	}
 	if cfg.Interval != 2*time.Minute || cfg.Timeout != defaultTimeout {
 		t.Errorf("interval %s, timeout %s", cfg.Interval, cfg.Timeout)
@@ -62,8 +70,9 @@ func TestParseRejects(t *testing.T) {
 		"bad duration":   {"interval: soon\n", "soon"},
 		"zero timeout":   {"timeout: 0s\n", "positive"},
 		"missing url":    {"sources:\n  - kind: statusio\n", "sources[0]: url is required"},
-		"not http":       {"sources:\n  - url: status.example.test\n", "not an http(s) URL"},
-		"empty pattern":  {"sources:\n  - url: https://a.test\n    components: [\"\"]\n", "sources[0].components: empty component pattern"},
+		"not http":       {"sources:\n  - kind: statuspage\n    url: status.example.test\n", "not an http(s) URL"},
+		"missing kind":   {"sources:\n  - url: https://a.test/\n", "sources[0]: kind is required, one of microsoft, railway, statusio, statuspage (saastatus-kind https://a.test finds it)"},
+		"empty pattern":  {"sources:\n  - kind: statuspage\n    url: https://a.test\n    components: [\"\"]\n", "sources[0].components: empty component pattern"},
 	} {
 		if _, err := Parse([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want it to mention %q", name, err, tc.want)
@@ -77,8 +86,8 @@ func TestLoadOrCreateWritesDefault(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("created %v, err %v", created, err)
 	}
-	if len(cfg.Sources) == 0 || cfg.Sources[0].Kind != source.DefaultKind {
-		t.Errorf("default sources = %+v", cfg.Sources)
+	if len(cfg.Sources) == 0 || len(cfg.UnknownKinds) != 0 {
+		t.Errorf("default sources = %+v, unknown kinds %v", cfg.Sources, cfg.UnknownKinds)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != string(Default) {
 		t.Errorf("written file differs: %v", err)

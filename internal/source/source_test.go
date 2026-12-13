@@ -255,6 +255,41 @@ func TestMicrosoftCheckFetchesCard(t *testing.T) {
 	}
 }
 
+func TestDetect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sp" + summaryPath:
+			w.Write([]byte(`{"page": {"name": "Example"}, "status": {"indicator": "none"}}`))
+		case "/sio":
+			w.Write([]byte(`<title>Example</title><script>statuspage_id: "0123456789abcdef01234567"</script>`))
+		case "/api/posts/azure":
+			w.Write([]byte(`{"Status": "Available"}`))
+		case "/rw/api/status":
+			w.Write([]byte(`{"activeIncidents": [], "maintenances": []}`))
+		case "/json/api/status", "/json" + summaryPath:
+			w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := NewChecker(srv.Client(), time.Second)
+	for path, want := range map[string]string{
+		"/sp": "statuspage", "/sp" + summaryPath: "statuspage", "/sio": "statusio", "/azure": "microsoft", "/rw": "railway",
+	} {
+		if got, err := c.Detect(context.Background(), srv.URL+path); got != want || err != nil {
+			t.Errorf("%s: got %q, %v; want %q", path, got, err, want)
+		}
+	}
+	// Any JSON at a format's API path isn't enough.
+	_, err := c.Detect(context.Background(), srv.URL+"/json")
+	want := `no supported status page found (microsoft: Unknown Microsoft service "json" (use /m365 or /azure); ` +
+		`railway: Not a Railway status API; statusio: HTTP 404; statuspage: Not a Statuspage summary.json)`
+	if err == nil || err.Error() != want {
+		t.Errorf("json: err = %v", err)
+	}
+}
+
 func TestCheckAll(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

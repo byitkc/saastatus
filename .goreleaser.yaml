@@ -10,13 +10,24 @@ before:
     - go test ./...
 
 builds:
-  - env:
+  - id: saastatus
+    env:
       - CGO_ENABLED=0
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     flags: [-trimpath]
     ldflags:
       - -s -w -X main.version={{ .Version }}
+  - id: saastatus-kind
+    main: ./cmd/saastatus-kind
+    binary: saastatus-kind
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
 
 archives:
   - formats: [tar.gz]

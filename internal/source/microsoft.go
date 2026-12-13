@@ -99,18 +99,36 @@ func parsePost(body []byte, card msCard) (Report, error) {
 	return report, nil
 }
 
-func (m microsoft) Check(ctx context.Context, raw string) (Report, error) {
+// fetch reads the post for the card raw's path names.
+func (m microsoft) fetch(ctx context.Context, raw string) ([]byte, msCard, error) {
 	card, err := cardFor(raw)
 	if err != nil {
-		return Report{}, err
+		return nil, msCard{}, err
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return Report{}, err
+		return nil, msCard{}, err
 	}
 	body, err := get(ctx, m.client, u.Scheme+"://"+u.Host+"/api/posts/"+card.Post, "application/json")
+	return body, card, err
+}
+
+func (m microsoft) Check(ctx context.Context, raw string) (Report, error) {
+	body, card, err := m.fetch(ctx, raw)
 	if err != nil {
 		return Report{}, err
 	}
 	return parsePost(body, card)
+}
+
+func (m microsoft) Detect(ctx context.Context, raw string) error {
+	body, _, err := m.fetch(ctx, raw)
+	if err != nil {
+		return err
+	}
+	var post msPost
+	if json.Unmarshal(body, &post) != nil || post.Status == "" {
+		return errors.New("Not a Microsoft service health post")
+	}
+	return nil
 }

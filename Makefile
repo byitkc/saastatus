@@ -8,10 +8,11 @@ LDFLAGS := -s -w -X main.version=$(or $(VERSION),dev)
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o saastatus .
+	go build -trimpath -ldflags '-s -w' -o saastatus-kind ./cmd/saastatus-kind
 
 # go install needs an absolute GOBIN and creates it when missing.
 install:
-	GOBIN='$(abspath $(DESTDIR)$(BINDIR))' go install -trimpath -ldflags '$(LDFLAGS)' .
+	GOBIN='$(abspath $(DESTDIR)$(BINDIR))' go install -trimpath -ldflags '$(LDFLAGS)' . ./cmd/saastatus-kind
 
 uninstall:
-	rm -f '$(DESTDIR)$(BINDIR)/saastatus'
+	rm -f '$(DESTDIR)$(BINDIR)/saastatus' '$(DESTDIR)$(BINDIR)/saastatus-kind'

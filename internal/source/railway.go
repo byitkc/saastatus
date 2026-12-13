@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -166,6 +167,18 @@ func parseRailway(body []byte, baseURL string) (Report, error) {
 	}
 	r.Description = railwayDescriptions[r.Indicator]
 	return r, nil
+}
+
+func (rw railway) Detect(ctx context.Context, url string) error {
+	body, err := get(ctx, rw.client, url+"/api/status", "application/json")
+	if err != nil {
+		return err
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(body, &doc) != nil || doc["activeIncidents"] == nil || doc["maintenances"] == nil {
+		return errors.New("Not a Railway status API")
+	}
+	return nil
 }
 
 func (rw railway) Check(ctx context.Context, url string) (Report, error) {

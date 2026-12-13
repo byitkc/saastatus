@@ -6,7 +6,8 @@ A Go port of the [Cloud Status Orca plugin](https://github.com/byitkc/orca-cloud
 
 ```sh
 go install github.com/byitkc/saastatus@latest   # or download a build from the GitHub Releases page
-make install               # from a clone: build and install to ~/.local/bin/saastatus (BINDIR=… to change)
+go install github.com/byitkc/saastatus/cmd/saastatus-kind@latest   # the kind finder (below)
+make install               # from a clone: build and install both to ~/.local/bin (BINDIR=… to change)
 saastatus                  # the TUI
 saastatus --once           # check every page once, print a report and exit
 saastatus --json           # print the last saved check as JSON and exit, without checking
@@ -117,8 +118,10 @@ notifications:
   # recovery_sound: /path/to/recovery.wav replaces the bundled rising chime
 
 sources:
-  - url: https://www.githubstatus.com     # kind defaults to statuspage
-  - url: https://www.cloudflarestatus.com
+  - kind: statuspage                      # required; saastatus-kind finds it (below)
+    url: https://www.githubstatus.com
+  - kind: statuspage
+    url: https://www.cloudflarestatus.com
     components:                           # optional; show only these components
       - Cloudflare Sites and Services
       - North America
@@ -135,12 +138,28 @@ Unknown keys are errors, so typos don't go unnoticed. A repeated `kind` + `url` 
 
 | Kind | Format | What saastatus reads |
 |---|---|---|
-| `statuspage` (default) | [Atlassian Statuspage](https://www.atlassian.com/software/statuspage) | `<url>/api/v2/summary.json` |
+| `statuspage` | [Atlassian Statuspage](https://www.atlassian.com/software/statuspage) | `<url>/api/v2/summary.json` |
 | `statusio` | [Status.io](https://status.io) | the page id from `<url>`'s HTML, then `https://api.status.io/1.0/status/<page id>` |
 | `microsoft` | [Microsoft service health](https://status.cloud.microsoft) | `/api/posts/<card>` for `/m365` (default) or `/azure` |
 | `railway` | [Railway status](https://status.railway.com) | `<url>/api/status`: active incidents and in-progress maintenance, rated by the worst component impact |
 
-Microsoft's public page only posts widespread outages; incidents for a single service (Exchange Online, Teams, …) appear only in your tenant's Service health. A source with any other kind shows as an error on its row.
+Microsoft's public page only posts widespread outages; incidents for a single service (Exchange Online, Teams, …) appear only in your tenant's Service health.
+
+Every source needs a `kind`; a source without one is a config error. A source with a kind saastatus doesn't support shows as an error on its row, with a warning at the top right of the TUI (and on stderr).
+
+### Finding a page's kind
+
+`saastatus-kind` probes each URL with every format and prints a `sources` entry for the one that matches, ready to paste:
+
+```sh
+$ saastatus-kind https://www.githubstatus.com https://status.connectwise.com
+- kind: statuspage
+  url: https://www.githubstatus.com
+- kind: statusio
+  url: https://status.connectwise.com
+```
+
+A URL no format matches is reported on stderr with why each kind didn't match, and the exit status is 1. `--timeout` (default 15s) bounds each probe.
 
 ## Notifications
 
@@ -150,7 +169,7 @@ Chimes play with `pw-play`, `paplay` or `aplay` on Linux, `afplay` on macOS and 
 
 ## Adding a format
 
-Each format implements `source.Adapter` (`internal/source/source.go`): `Check(ctx, url)` returns the page's name, indicator, description, affected components and incidents, or an error. Add a file in `internal/source/` and register it in `NewChecker`.
+Each format implements `source.Adapter` (`internal/source/source.go`): `Check(ctx, url)` returns the page's name, indicator, description, affected components and incidents, or an error, and `Detect(ctx, url)` returns nil only when the URL is a page in that format (for `saastatus-kind`). Add a file in `internal/source/` and register it in `newAdapters`.
 
 ## Releasing
 

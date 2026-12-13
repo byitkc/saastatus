@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -98,8 +101,10 @@ type Report struct {
 }
 
 // Adapter reads one status page format. Check returns an error when the page cannot be read.
+// Detect returns nil when url is a page in the adapter's format, else why it isn't.
 type Adapter interface {
 	Check(ctx context.Context, url string) (Report, error)
+	Detect(ctx context.Context, url string) error
 }
 
 // Entry is one configured status page.
@@ -123,8 +128,34 @@ type Status struct {
 	Error string
 }
 
-// DefaultKind is the kind an entry without one uses.
-const DefaultKind = "statuspage"
+// newAdapters returns an adapter for each supported kind.
+func newAdapters(client *http.Client) map[string]Adapter {
+	return map[string]Adapter{
+		"statuspage": statuspage{client: client},
+		"statusio":   &statusio{client: client, pages: map[string]statusioPage{}},
+		"microsoft":  microsoft{client: client},
+		"railway":    railway{client: client},
+	}
+}
+
+// Kinds lists the supported kinds, sorted.
+func Kinds() []string { return slices.Sorted(maps.Keys(newAdapters(nil))) }
+
+// Supported reports whether kind has an adapter.
+func Supported(kind string) bool {
+	_, ok := newAdapters(nil)[kind]
+	return ok
+}
+
+// NormalizeURL trims spaces and trailing slashes from a page URL and checks that it is an
+// absolute http(s) URL.
+func NormalizeURL(raw string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if u, err := url.Parse(trimmed); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("%q is not an http(s) URL", raw)
+	}
+	return trimmed, nil
+}
 
 // Checker checks entries with the registered adapters.
 type Checker struct {
@@ -134,15 +165,32 @@ type Checker struct {
 
 // NewChecker gives each check its own timeout.
 func NewChecker(client *http.Client, timeout time.Duration) *Checker {
-	return &Checker{
-		adapters: map[string]Adapter{
-			"statuspage": statuspage{client: client},
-			"statusio":   &statusio{client: client, pages: map[string]statusioPage{}},
-			"microsoft":  microsoft{client: client},
-			"railway":    railway{client: client},
-		},
-		timeout: timeout,
+	return &Checker{adapters: newAdapters(client), timeout: timeout}
+}
+
+// Detect finds the kind of the page at url (as NormalizeURL returns it) by trying every adapter at
+// once, each within the checker's timeout. It returns the first matching kind in Kinds order, else
+// an error saying why each kind didn't match.
+func (c *Checker) Detect(ctx context.Context, url string) (string, error) {
+	kinds := slices.Sorted(maps.Keys(c.adapters))
+	errs := make([]error, len(kinds))
+	var wg sync.WaitGroup
+	for i, kind := range kinds {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, c.timeout)
+			defer cancel()
+			errs[i] = c.adapters[kind].Detect(ctx, url)
+		})
 	}
+	wg.Wait()
+	reasons := make([]string, len(kinds))
+	for i, kind := range kinds {
+		if errs[i] == nil {
+			return kind, nil
+		}
+		reasons[i] = kind + ": " + c.describe(errs[i])
+	}
+	return "", fmt.Errorf("no supported status page found (%s)", strings.Join(reasons, "; "))
 }
 
 // CheckAll checks every entry concurrently and returns their statuses in entry order.
@@ -165,20 +213,26 @@ func (c *Checker) check(ctx context.Context, entry Entry) Status {
 	defer cancel()
 	report, err := adapter.Check(ctx, entry.URL)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return failed(entry, fmt.Sprintf("Timed out after %s", c.timeout))
-		}
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		return failed(entry, err.Error())
+		return failed(entry, c.describe(err))
 	}
 	if entry.DisplayName != "" {
 		report.Name = entry.DisplayName
 	}
 	report = entry.Filter.Apply(report)
 	return Status{Entry: entry, Report: report}
+}
+
+// describe words an adapter's error for display: a timeout as such, a request error without
+// the method and URL it repeats.
+func (c *Checker) describe(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Sprintf("Timed out after %s", c.timeout)
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	return err.Error()
 }
 
 // Pending is the status shown for an entry that has not been checked yet.

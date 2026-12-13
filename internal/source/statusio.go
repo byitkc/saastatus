@@ -217,6 +217,11 @@ func (s *statusio) resolvePage(ctx context.Context, url string) (statusioPage, e
 	return page, nil
 }
 
+func (s *statusio) Detect(ctx context.Context, url string) error {
+	_, err := s.resolvePage(ctx, url)
+	return err
+}
+
 func (s *statusio) Check(ctx context.Context, url string) (Report, error) {
 	page, err := s.resolvePage(ctx, url)
 	if err != nil {
