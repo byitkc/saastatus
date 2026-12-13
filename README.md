@@ -21,12 +21,13 @@ Pages are listed in sections, worst first within each:
 
 | Section | Holds |
 |---|---|
-| ★ Starred | pages you starred with `s`, whatever their status |
-| Critical | `critical` |
-| Degraded | `major`, then `minor` |
-| Info | `maintenance` |
-| Unreachable | pages whose check failed |
-| Operational | everything else; folded into one line until you unfold it with `c` |
+| ⭐ Starred | pages you starred with `s`, whatever their status |
+| 🔥 Critical | `critical` |
+| 🐢 Degraded | `major`, then `minor` |
+| 🔧 Info | `maintenance` |
+| 👻 Unreachable | pages whose check failed |
+| 👀 Acknowledged | pages in trouble whose incidents you all acknowledged (below) |
+| ✅ Operational | everything else; folded into one line until you unfold it with `c` |
 
 Select the folded Operational line to see which pages it holds. Stars are saved in `$XDG_STATE_HOME/saastatus/stars.json` (`~/.local/state/saastatus/` by default) and also order `--once`'s report.
 
@@ -37,6 +38,7 @@ Select the folded Operational line to see which pages it holds. Stars are saved 
 | `↑`/`k`, `↓`/`j`, `g`, `G` | Move through the list |
 | `pgup`/`ctrl+u`, `pgdn`/`ctrl+d` | Scroll the details |
 | `s` | Star or unstar the selected page |
+| `a` | Acknowledge all of the selected page's incidents, or take that back when all are |
 | `c` | Fold or unfold the Operational section (`enter` on its folded line does too) |
 | `r` | Check every page now |
 | `+`/`-` | Check every page 30s less/more often, from 1m to 10m; the next check moves to match |
@@ -69,7 +71,7 @@ Every check's results and time (the TUI's and `--once`'s) are saved in `$XDG_STA
       "id": "statuspage https://www.githubstatus.com",
       "name": "GitHub",
       "url": "https://www.githubstatus.com",
-      "section": "degraded",       // starred, critical, degraded, info, unreachable, operational, checking
+      "section": "degraded",       // starred, critical, degraded, info, unreachable, acknowledged, operational, checking
       "indicator": "major",        // none, minor, major, critical, maintenance, unknown (failed or not checked yet)
       "label": "Major",
       "description": "Partial System Outage",
@@ -79,7 +81,8 @@ Every check's results and time (the TUI's and `--once`'s) are saved in `$XDG_STA
       "incidents": [{
         "id": "…", "name": "…", "status": "investigating", "impact": "major", "url": "…",
         "updated_at": "…",         // omitted when the page doesn't say
-        "components": ["Actions"]
+        "components": ["Actions"],
+        "acknowledged": false      // acknowledged with a, and not updated or escalated since
       }],
       "hidden_incidents": 0,       // hidden with x
       "filtered": 0                // left out by the source's components filter
@@ -96,11 +99,18 @@ Every check's results and time (the TUI's and `--once`'s) are saved in `$XDG_STA
 |---|---|
 | `↑`/`k`, `↓`/`j`, `g`, `G` | Move through the incidents (the details scroll to follow) |
 | `o`/`enter` | Open the selected incident |
+| `a` | Acknowledge the selected incident, or take that back |
 | `x` | Hide the selected incident, or unhide it while hidden ones are shown |
 | `H` | Show or leave out hidden incidents |
 | `tab`/`esc` | Back to the list |
 
-Hiding only tidies the details: the page keeps its status and section, and still notifies. Hidden incidents are left out of `--once`'s report too, and saved in `$XDG_STATE_HOME/saastatus/hidden.json`; one is forgotten once its page stops reporting it.
+Hiding only tidies the details: the page keeps its status and still notifies. Hidden incidents are left out of `--once`'s report too, and saved in `$XDG_STATE_HOME/saastatus/hidden.json`; one is forgotten once its page stops reporting it.
+
+### Acknowledging
+
+An acknowledged incident shows a ✓. Once every incident of a page in trouble (critical, degraded or maintenance) is acknowledged or hidden, the page moves to the Acknowledged section, above Operational; a starred page stays pinned instead and shows 🔕. A page with affected components but no incidents has nothing to acknowledge and stays where it is.
+
+An acknowledgement lasts until the vendor updates the incident (a new update time or state), the incident is escalated to a worse impact, or it clears. When one ends for an update or escalation, saastatus raises a notification and plays the alert chime, unless the page's status changed in the same check and already notified. Acknowledgements are saved in `$XDG_STATE_HOME/saastatus/acks.json` and also apply to `--once`'s report and `--json`. Those only read them: an incident updated or escalated since its acknowledgement shows as unacknowledged there, and the TUI's next check forgets the acknowledgement and notifies.
 
 ## Configuration
 

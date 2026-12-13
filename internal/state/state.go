@@ -1,6 +1,6 @@
-// Package state is what saastatus keeps between runs: starred pages, hidden incidents, TUI
-// settings and the last check's statuses here, notification state in package notify. All of it
-// lives in Dir.
+// Package state is what saastatus keeps between runs: starred pages, hidden and acknowledged
+// incidents, TUI settings and the last check's statuses here, notification state in package
+// notify. All of it lives in Dir.
 package state
 
 import (
@@ -250,4 +250,82 @@ func (s *Settings) SetInterval(d time.Duration) error {
 		return err
 	}
 	return os.WriteFile(s.path, append(data, '\n'), 0o644)
+}
+
+// Ack is what an incident looked like when it was acknowledged.
+type Ack struct {
+	// UpdatedAt is the vendor's last update; zero when the page doesn't say.
+	UpdatedAt time.Time `json:"updated_at"`
+	Status    string    `json:"status,omitempty"`
+	Impact    string    `json:"impact,omitempty"`
+}
+
+// Acks are the acknowledged incidents by id ("<source id> <incident id>"), saved as acks.json.
+type Acks struct {
+	path string
+	acks map[string]Ack
+}
+
+// LoadAcks reads the acknowledgements saved in dir; none are saved yet when the file doesn't
+// exist.
+func LoadAcks(dir string) (*Acks, error) {
+	a := &Acks{path: filepath.Join(dir, "acks.json"), acks: map[string]Ack{}}
+	data, err := os.ReadFile(a.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return a, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &a.acks); err != nil {
+		return nil, fmt.Errorf("%s: %w", a.path, err)
+	}
+	if a.acks == nil {
+		a.acks = map[string]Ack{} // the file held null
+	}
+	return a, nil
+}
+
+// Get returns id's acknowledgement; false when id isn't acknowledged.
+func (a *Acks) Get(id string) (Ack, bool) {
+	ack, ok := a.acks[id]
+	return ack, ok
+}
+
+// IDs returns every acknowledged id, unordered.
+func (a *Acks) IDs() []string {
+	ids := make([]string, 0, len(a.acks))
+	for id := range a.acks {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// Change acknowledges set and forgets drop, saving once when anything changed. When saving
+// fails the change still holds for this run.
+func (a *Acks) Change(set map[string]Ack, drop []string) error {
+	changed := false
+	for _, id := range drop {
+		if _, ok := a.acks[id]; ok {
+			delete(a.acks, id)
+			changed = true
+		}
+	}
+	for id, ack := range set {
+		if prev, ok := a.acks[id]; !ok || prev != ack {
+			a.acks[id] = ack
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	data, err := json.MarshalIndent(a.acks, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(a.path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(a.path, append(data, '\n'), 0o644)
 }

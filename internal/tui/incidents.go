@@ -11,14 +11,14 @@ import (
 type incidentKeys struct{ keyMap }
 
 func (k incidentKeys) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.OpenIncident, k.Hide, k.Reveal, k.Back, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.OpenIncident, k.Ack, k.Hide, k.Reveal, k.Back, k.Help, k.Quit}
 }
 
 func (k incidentKeys) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom},
 		{k.ScrollUp, k.ScrollDown},
-		{k.OpenIncident, k.Incident, k.Hide, k.Reveal},
+		{k.OpenIncident, k.Incident, k.Ack, k.Hide, k.Reveal},
 		{k.Back, k.Help, k.Quit},
 	}
 }
@@ -34,7 +34,7 @@ func (m Model) shownIncidents(st source.Status) (shown []source.Incident, hidden
 		return st.Incidents, 0
 	}
 	for _, inc := range st.Incidents {
-		if m.hidden.Has(incidentKey(st, inc)) {
+		if m.Hidden.Has(incidentKey(st, inc)) {
 			hidden++
 		} else {
 			shown = append(shown, inc)
@@ -92,9 +92,10 @@ func (m *Model) toggleHidden() {
 	if !ok {
 		return
 	}
-	if err := m.hidden.Toggle(incidentKey(st, inc)); err != nil {
+	if err := m.Hidden.Toggle(incidentKey(st, inc)); err != nil {
 		m.warning = oneLine("hidden incidents not saved: " + err.Error())
 	}
+	m.rebuild() // hiding the last unacknowledged incident fully acknowledges the page
 	// A hidden incident drops out of the list unless revealed: the cursor lands on the next one.
 	m.syncIncident(inc.ID)
 }
@@ -148,7 +149,7 @@ func (m Model) pruneHidden(statuses []source.Status) error {
 			present[incidentKey(st, inc)] = true
 		}
 	}
-	return m.hidden.Retain(func(id string) bool {
+	return m.Hidden.Retain(func(id string) bool {
 		if present[id] {
 			return true
 		}

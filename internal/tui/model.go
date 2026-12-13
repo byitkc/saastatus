@@ -29,18 +29,20 @@ type keyMap struct {
 	// Focus gives the details pane's incidents the keyboard; Back returns it to the list.
 	Focus, Back                key.Binding
 	OpenIncident, Hide, Reveal key.Binding
-	Help, Quit                 key.Binding
+	// AckPage acknowledges a page's incidents from the list; Ack one from the details.
+	AckPage, Ack key.Binding
+	Help, Quit   key.Binding
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Star, k.Fold, k.Refresh, k.Open, k.Focus, k.Help, k.Quit}
+	return []key.Binding{k.Up, k.Down, k.Star, k.AckPage, k.Fold, k.Refresh, k.Open, k.Focus, k.Help, k.Quit}
 }
 
 func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Down, k.Top, k.Bottom},
 		{k.ScrollUp, k.ScrollDown},
-		{k.Star, k.Fold},
+		{k.Star, k.AckPage, k.Fold},
 		{k.Refresh, k.Slower, k.Faster, k.Open, k.Incident},
 		{k.Focus, k.Reveal},
 		{k.Help, k.Quit},
@@ -66,6 +68,8 @@ var keys = keyMap{
 	OpenIncident: key.NewBinding(key.WithKeys("o", "enter"), key.WithHelp("o", "open incident")),
 	Hide:         key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "hide/unhide")),
 	Reveal:       key.NewBinding(key.WithKeys("H"), key.WithHelp("H", "show hidden")),
+	AckPage:      key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "ack all")),
+	Ack:          key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "ack/unack")),
 	Help:         key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "more keys")),
 	Quit:         key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 }
@@ -89,8 +93,7 @@ type Model struct {
 	cfg      config.Config
 	checker  *source.Checker
 	notifier *notify.Notifier // nil when notifications are off
-	stars    *state.Set
-	hidden   *state.Set // hidden incident keys, from incidentKey
+	Marks
 	settings *state.Settings
 	snapshot *state.Snapshot // the last check, saved for the next run
 
@@ -135,7 +138,7 @@ type (
 // New builds the model; notifier may be nil. A saved interval replaces cfg's. The snapshot's
 // statuses show until the first check; when it holds every page, that check waits until the
 // interval has passed since the snapshot's.
-func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, stars, hidden *state.Set, settings *state.Settings, snapshot *state.Snapshot) Model {
+func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, marks Marks, settings *state.Settings, snapshot *state.Snapshot) Model {
 	if settings.Interval != 0 {
 		cfg.Interval = config.ClampInterval(settings.Interval)
 	}
@@ -143,8 +146,7 @@ func New(cfg config.Config, checker *source.Checker, notifier *notify.Notifier, 
 		cfg:      cfg,
 		checker:  checker,
 		notifier: notifier,
-		stars:    stars,
-		hidden:   hidden,
+		Marks:    marks,
 		settings: settings,
 		snapshot: snapshot,
 		now:      time.Now(),
@@ -241,6 +243,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if err := m.snapshot.Save(msg.at, msg.statuses); err != nil {
 			m.warning = oneLine("statuses not saved: " + err.Error())
 		}
+		lapsed := m.reconcileAcks(msg.statuses)
 		_, inc, _ := m.selectedIncident()
 		m.setStatuses(msg.statuses)
 		m.syncIncident(inc.ID)
@@ -248,7 +251,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.notifier != nil {
 			notifier, statuses := m.notifier, msg.statuses
 			cmds = append(cmds, func() tea.Msg {
-				if err := notifier.Observe(statuses); err != nil {
+				if err := notifier.Observe(statuses, lapsed); err != nil {
 					return warningMsg{err}
 				}
 				return nil
@@ -324,6 +327,8 @@ func (m Model) handleIncidentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		}
 	case key.Matches(msg, keys.Hide):
 		m.toggleHidden()
+	case key.Matches(msg, keys.Ack):
+		m.toggleAck()
 	default:
 		return m, nil, false
 	}
@@ -366,6 +371,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.setInterval(m.cfg.Interval - config.IntervalStep)
 	case key.Matches(msg, keys.Fold):
 		m.toggleOperational()
+	case key.Matches(msg, keys.AckPage):
+		m.togglePageAcks()
 	case key.Matches(msg, keys.Focus):
 		m.focusIncidents()
 	case key.Matches(msg, keys.Reveal):
@@ -378,7 +385,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case key.Matches(msg, keys.Star):
 		if st, ok := m.current(); ok {
-			if err := m.stars.Toggle(st.ID); err != nil {
+			if err := m.Stars.Toggle(st.ID); err != nil {
 				m.warning = oneLine("stars not saved: " + err.Error())
 			}
 			m.rebuild()
@@ -408,9 +415,9 @@ func (m *Model) setStatuses(statuses []source.Status) {
 // rebuild orders the statuses into sections, lays out the list's lines and re-finds the
 // selection. Starred pages are never folded.
 func (m *Model) rebuild() {
-	m.statuses = order(m.statuses, m.stars.Has)
+	m.statuses = order(m.statuses, m.group)
 	m.items = nil // a fresh slice: earlier copies of the model share the old one
-	for _, sec := range sections(m.statuses, m.stars.Has) {
+	for _, sec := range sections(m.statuses, m.group) {
 		head := listItem{header: true, group: sec.group, count: sec.end - sec.start, status: -1}
 		folded := sec.group == groupOperational && !m.showOK
 		if folded {

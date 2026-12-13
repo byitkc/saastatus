@@ -18,6 +18,8 @@ import (
 
 // Event is one status change worth telling the user about.
 type Event struct {
+	// Page is the id of the page it is about.
+	Page  string
 	Title string
 	Body  string
 	// Recovered is set when the page went back to operational.
@@ -48,7 +50,7 @@ func Diff(prev map[string]source.Indicator, statuses []source.Status) (map[strin
 			if body == "" {
 				body = "All Systems Operational"
 			}
-			events = append(events, Event{Title: s.Name + ": recovered", Body: body, Recovered: true})
+			events = append(events, Event{Page: s.ID, Title: s.Name + ": recovered", Body: body, Recovered: true})
 			continue
 		}
 		var names []string
@@ -69,7 +71,7 @@ func Diff(prev map[string]source.Indicator, statuses []source.Status) (map[strin
 		if headline == "" {
 			headline = string(s.Indicator)
 		}
-		events = append(events, Event{Title: s.Name + ": " + headline, Body: strings.Join(names, sep)})
+		events = append(events, Event{Page: s.ID, Title: s.Name + ": " + headline, Body: strings.Join(names, sep)})
 	}
 	return next, events
 }
@@ -99,14 +101,15 @@ func New(cfg config.Notifications, stateDir string) (*Notifier, error) {
 }
 
 // Observe raises an event for every status change since the last call (or the last run) and
-// records the new state. Failures to notify or play a sound are returned, joined; they never
-// stop the remaining events.
-func (n *Notifier) Observe(statuses []source.Status) error {
+// records the new state, then raises extra for each page that had no status change. Failures
+// to notify or play a sound are returned, joined; they never stop the remaining events.
+func (n *Notifier) Observe(statuses []source.Status, extra []Event) error {
 	prev, err := n.load()
 	if err != nil {
 		return err
 	}
 	next, events := Diff(prev, statuses)
+	events = merge(events, extra)
 	var errs []error
 	for _, e := range events {
 		if n.cfg.Desktop {
@@ -128,6 +131,21 @@ func (n *Notifier) Observe(statuses []source.Status) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// merge appends to events the extra ones about pages events say nothing about: one
+// notification per page is enough.
+func merge(events, extra []Event) []Event {
+	changed := make(map[string]bool, len(events))
+	for _, e := range events {
+		changed[e.Page] = true
+	}
+	for _, e := range extra {
+		if !changed[e.Page] {
+			events = append(events, e)
+		}
+	}
+	return events
 }
 
 func (n *Notifier) load() (map[string]source.Indicator, error) {

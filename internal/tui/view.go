@@ -150,7 +150,7 @@ func (m Model) cursorBar(selected bool) string {
 
 // sectionHeader renders "TITLE n ───", with ▸/▾ on the operational section to show its fold.
 func (m Model) sectionHeader(it listItem, w int, selected bool) string {
-	text := it.group.title()
+	text := it.group.icon() + " " + it.group.title()
 	text += fmt.Sprintf(" %d", it.count)
 	if it.group == groupOperational {
 		if m.showOK {
@@ -182,7 +182,12 @@ func (m Model) row(st source.Status, w int, selected bool) string {
 	if selected {
 		nameStyle = nameStyle.Bold(true)
 	}
-	name := style(nameStyle).Width(nameW).Render(ansi.Truncate(st.Name, nameW, "…"))
+	text := ansi.Truncate(st.Name, nameW, "…")
+	// A starred page stays pinned when fully acknowledged, so it says so here.
+	if bell := " " + mutedBell; m.Stars.Has(st.ID) && m.fullyAcked(st) {
+		text = ansi.Truncate(st.Name, nameW-lipgloss.Width(bell), "…") + bell
+	}
+	name := style(nameStyle).Width(nameW).Render(text)
 	return m.cursorBar(selected) + glyph + name + lbl
 }
 
@@ -224,7 +229,7 @@ func (m Model) operationalLines(w int) []string {
 	text := lipgloss.NewStyle().Foreground(s.text)
 	var names []string
 	for _, st := range m.statuses {
-		if groupOf(st, m.stars.Has(st.ID)) == groupOperational {
+		if m.group(st) == groupOperational {
 			names = append(names, ok.Render("• ")+text.Render(ansi.Truncate(st.Name, w-2, "…")))
 		}
 	}
@@ -248,8 +253,11 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 
 	title := lipgloss.NewStyle().Foreground(tone).Bold(true).Render(dot(st)+" ") +
 		lipgloss.NewStyle().Foreground(s.text).Bold(true).Render(ansi.Truncate(st.Name, w-4, "…"))
-	if m.stars.Has(st.ID) {
+	if m.Stars.Has(st.ID) {
 		title += lipgloss.NewStyle().Foreground(s.star).Render(" ★")
+	}
+	if m.fullyAcked(st) {
+		title += " " + mutedBell + s.mutedTxt.Render(" acknowledged")
 	}
 	add(title)
 	add(s.link.Render(ansi.Truncate(st.PageURL, w, "…")))
@@ -278,8 +286,12 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 		for i, inc := range shown {
 			start := len(lines)
 			selected := m.focus && i == m.incident
-			isHidden := m.showHidden && m.hidden.Has(incidentKey(st, inc))
+			isHidden := m.showHidden && m.Hidden.Has(incidentKey(st, inc))
+			acked := m.acked(st, inc)
 			num, arrow := " ", s.mutedTxt.Render("›")
+			if acked {
+				arrow = lipgloss.NewStyle().Foreground(s.ok).Render("✓")
+			}
 			if i < 9 {
 				num = fmt.Sprintf("%d", i+1)
 			}
@@ -287,7 +299,7 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 				arrow = lipgloss.NewStyle().Foreground(s.pink).Bold(true).Render("▶")
 			}
 			nameStyle := lipgloss.NewStyle().Foreground(s.cyan)
-			if isHidden {
+			if isHidden || acked {
 				nameStyle = s.mutedTxt
 			}
 			if selected {
@@ -298,6 +310,9 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 			var meta []string
 			if isHidden {
 				meta = append(meta, "hidden")
+			}
+			if acked {
+				meta = append(meta, "acknowledged")
 			}
 			for _, part := range []string{humanize(inc.Status), humanize(inc.Impact)} {
 				if part != "" && part != string(source.None) {
@@ -374,6 +389,9 @@ func (m Model) statusLine() string {
 	warn := lipgloss.NewStyle().Foreground(m.styles.major).Render(ansi.Truncate("⚠ "+m.warning, room, "…"))
 	return left + strings.Repeat(" ", max(1, m.width-lipgloss.Width(left)-lipgloss.Width(warn))) + warn
 }
+
+// mutedBell marks a fully acknowledged page.
+const mutedBell = "🔕"
 
 // humanize turns "partial_outage" into "partial outage".
 func humanize(s string) string { return strings.ReplaceAll(s, "_", " ") }
