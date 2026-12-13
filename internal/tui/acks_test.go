@@ -65,7 +65,7 @@ func TestAckMovesPageToAcknowledged(t *testing.T) {
 
 	// Starred and fully acknowledged: pinned, with a muted bell.
 	m = press(t, press(t, m, "j"), "s")
-	if got := lines(m)[:2]; !reflect.DeepEqual(got, []string{"# STARRED 1", ">Crit"}) {
+	if got := lines(m)[:2]; !reflect.DeepEqual(got, []string{"# STARRED 1", "Crit"}) {
 		t.Fatalf("starred: %q", lines(m))
 	}
 	if row := ansi.Strip(m.row(crit, 40, false)); !strings.Contains(row, mutedBell) {
