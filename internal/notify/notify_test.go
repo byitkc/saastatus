@@ -23,7 +23,7 @@ func TestDiffDegradeRepeatRecover(t *testing.T) {
 
 	degraded := status("a", source.Minor, "Partially Degraded Service", "API errors", "Webhooks delayed")
 	state, events = Diff(state, []source.Status{degraded})
-	want := []Event{{Title: "Example a: Partially Degraded Service", Body: "API errors; Webhooks delayed"}}
+	want := []Event{{Page: "a", Title: "Example a: Partially Degraded Service", Body: "API errors; Webhooks delayed"}}
 	if !reflect.DeepEqual(events, want) {
 		t.Fatalf("degrade events = %+v", events)
 	}
@@ -33,7 +33,7 @@ func TestDiffDegradeRepeatRecover(t *testing.T) {
 	}
 
 	_, events = Diff(state, []source.Status{status("a", source.None, "")})
-	want = []Event{{Title: "Example a: recovered", Body: "All Systems Operational", Recovered: true}}
+	want = []Event{{Page: "a", Title: "Example a: recovered", Body: "All Systems Operational", Recovered: true}}
 	if !reflect.DeepEqual(events, want) {
 		t.Fatalf("recovery events = %+v", events)
 	}
@@ -52,13 +52,22 @@ func TestDiffFailedCheckKeepsStateAndDropsRemoved(t *testing.T) {
 	}
 }
 
+func TestMergeSkipsPagesAlreadyNotified(t *testing.T) {
+	changed := []Event{{Page: "a", Title: "A: major"}}
+	extra := []Event{{Page: "a", Title: "A: acknowledged incident escalated"}, {Page: "b", Title: "B: acknowledged incident updated"}}
+	want := []Event{changed[0], extra[1]}
+	if got := merge(changed, extra); !reflect.DeepEqual(got, want) {
+		t.Errorf("merge = %+v", got)
+	}
+}
+
 func TestDiffNamesComponentsWithoutIncidents(t *testing.T) {
 	s := status("a", source.Major, "")
 	for _, n := range []string{"Git", "API", "Pages", "Actions"} {
 		s.Components = append(s.Components, source.Component{Name: n})
 	}
 	_, events := Diff(nil, []source.Status{s})
-	want := []Event{{Title: "Example a: major", Body: "Git, API, Pages"}}
+	want := []Event{{Page: "a", Title: "Example a: major", Body: "Git, API, Pages"}}
 	if !reflect.DeepEqual(events, want) {
 		t.Errorf("events = %+v", events)
 	}

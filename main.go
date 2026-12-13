@@ -80,6 +80,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	acks, err := state.LoadAcks(dir)
+	if err != nil {
+		return err
+	}
+	marks := tui.Marks{Stars: stars, Hidden: hidden, Acks: acks}
 	settings, err := state.LoadSettings(dir)
 	if err != nil {
 		return err
@@ -93,9 +98,9 @@ func run() error {
 		statuses := checker.CheckAll(context.Background(), cfg.Sources)
 		at := time.Now()
 		if *asJSON {
-			err = tui.WriteJSON(os.Stdout, at, statuses, stars, hidden)
+			err = tui.WriteJSON(os.Stdout, at, statuses, marks)
 		} else {
-			err = tui.PrintReport(os.Stdout, statuses, stars, hidden, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
+			err = tui.PrintReport(os.Stdout, statuses, marks, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
 		}
 		if err != nil {
 			return err
@@ -104,7 +109,7 @@ func run() error {
 	}
 	if *asJSON {
 		statuses, _ := snapshot.Restore(cfg.Sources)
-		return tui.WriteJSON(os.Stdout, snapshot.CheckedAt, statuses, stars, hidden)
+		return tui.WriteJSON(os.Stdout, snapshot.CheckedAt, statuses, marks)
 	}
 
 	var notifier *notify.Notifier
@@ -113,6 +118,6 @@ func run() error {
 			return err
 		}
 	}
-	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, stars, hidden, settings, snapshot)).Run()
+	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, marks, settings, snapshot)).Run()
 	return err
 }

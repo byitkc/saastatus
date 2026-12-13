@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/byitkc/saastatus/internal/source"
-	"github.com/byitkc/saastatus/internal/state"
 )
 
 // jsonReport is --json's output: a stable format for status bars and scripts.
@@ -56,11 +55,14 @@ type jsonIncident struct {
 	URL        string     `json:"url"`
 	UpdatedAt  *time.Time `json:"updated_at,omitempty"`
 	Components []string   `json:"components"`
+	// Acknowledged is true while an acknowledgement made with the a key still holds.
+	Acknowledged bool `json:"acknowledged"`
 }
 
 // WriteJSON writes statuses, checked at checkedAt (zero when never), as JSON in the TUI's
-// order: starred first, then worst first. Hidden incidents are left out and counted.
-func WriteJSON(w io.Writer, checkedAt time.Time, statuses []source.Status, stars, hidden *state.Set) error {
+// order: starred first, then worst first, fully acknowledged pages after the troubled ones.
+// Hidden incidents are left out and counted.
+func WriteJSON(w io.Writer, checkedAt time.Time, statuses []source.Status, marks Marks) error {
 	t := tallyOf(statuses)
 	out := jsonReport{
 		Summary: jsonSummary{Indicator: t.worst, Text: t.text(), Issues: t.issues, Unreachable: t.failed},
@@ -71,17 +73,17 @@ func WriteJSON(w io.Writer, checkedAt time.Time, statuses []source.Status, stars
 	} else {
 		out.CheckedAt = &checkedAt
 	}
-	for _, st := range order(statuses, stars.Has) {
+	for _, st := range order(statuses, marks.group) {
 		page := jsonPage{
 			ID:          st.ID,
 			Name:        st.Name,
 			URL:         st.PageURL,
-			Section:     groupOf(st, stars.Has(st.ID)).id(),
+			Section:     marks.group(st).id(),
 			Indicator:   st.Indicator,
 			Label:       label(st),
 			Description: st.Description,
 			Error:       st.Error,
-			Starred:     stars.Has(st.ID),
+			Starred:     marks.Stars.Has(st.ID),
 			Components:  make([]jsonComponent, 0, len(st.Components)),
 			Incidents:   make([]jsonIncident, 0, len(st.Incidents)),
 			Filtered:    st.Hidden,
@@ -90,11 +92,14 @@ func WriteJSON(w io.Writer, checkedAt time.Time, statuses []source.Status, stars
 			page.Components = append(page.Components, jsonComponent{Name: c.Name, Status: c.Status})
 		}
 		for _, inc := range st.Incidents {
-			if hidden.Has(incidentKey(st, inc)) {
+			if marks.Hidden.Has(incidentKey(st, inc)) {
 				page.HiddenIncidents++
 				continue
 			}
-			ji := jsonIncident{ID: inc.ID, Name: inc.Name, Status: inc.Status, Impact: inc.Impact, URL: inc.URL, Components: inc.Components}
+			ji := jsonIncident{
+				ID: inc.ID, Name: inc.Name, Status: inc.Status, Impact: inc.Impact, URL: inc.URL,
+				Components: inc.Components, Acknowledged: marks.acked(st, inc),
+			}
 			if ji.Components == nil {
 				ji.Components = []string{}
 			}

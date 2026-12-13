@@ -144,3 +144,34 @@ func TestSettingsPersist(t *testing.T) {
 		t.Error("a bad interval should be an error")
 	}
 }
+
+func TestAcksPersist(t *testing.T) {
+	dir := t.TempDir()
+	a, err := LoadAcks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Change(nil, []string{"absent"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "acks.json")); !os.IsNotExist(err) {
+		t.Fatalf("a change that changed nothing wrote a file: %v", err)
+	}
+	at := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	if err := a.Change(map[string]Ack{"p i": {UpdatedAt: at, Status: "identified", Impact: "major"}, "p j": {}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Change(nil, []string{"p j"}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadAcks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ack, ok := reloaded.Get("p i"); !ok || !ack.UpdatedAt.Equal(at) || ack.Status != "identified" || ack.Impact != "major" {
+		t.Errorf("reloaded p i = %+v, %v", ack, ok)
+	}
+	if _, ok := reloaded.Get("p j"); ok {
+		t.Error("p j survived being dropped")
+	}
+}

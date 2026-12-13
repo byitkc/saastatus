@@ -7,25 +7,24 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/byitkc/saastatus/internal/source"
-	"github.com/byitkc/saastatus/internal/state"
 )
 
 // PrintReport writes statuses as a coloured plain-text report for --once, in the TUI's sections:
-// starred first, then by status, with the operational section folded onto one line. Hidden
-// incidents are left out and counted.
-func PrintReport(w io.Writer, statuses []source.Status, stars, hidden *state.Set, dark bool) error {
+// starred first, then by status and acknowledgement, with the operational section folded onto
+// one line. Hidden incidents are left out and counted; acknowledged ones are marked.
+func PrintReport(w io.Writer, statuses []source.Status, marks Marks, dark bool) error {
 	s := newStyles(dark)
-	statuses = order(statuses, stars.Has)
+	statuses = order(statuses, marks.group)
 	nameW := 0
 	for _, st := range statuses {
 		nameW = max(nameW, lipgloss.Width(st.Name))
 	}
 	var b strings.Builder
-	for i, sec := range sections(statuses, stars.Has) {
+	for i, sec := range sections(statuses, marks.group) {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "%s %s\n",
+		fmt.Fprintf(&b, "%s %s %s\n", sec.group.icon(),
 			lipgloss.NewStyle().Foreground(s.groupTone(sec.group)).Bold(true).Render(sec.group.title()),
 			s.mutedTxt.Render(fmt.Sprint(sec.end-sec.start)))
 		if sec.group == groupOperational {
@@ -37,14 +36,14 @@ func PrintReport(w io.Writer, statuses []source.Status, stars, hidden *state.Set
 			continue
 		}
 		for _, st := range statuses[sec.start:sec.end] {
-			printStatus(&b, s, st, hidden, nameW)
+			printStatus(&b, s, st, marks, nameW)
 		}
 	}
 	_, err := lipgloss.Fprint(w, b.String())
 	return err
 }
 
-func printStatus(b *strings.Builder, s styles, st source.Status, hidden *state.Set, nameW int) {
+func printStatus(b *strings.Builder, s styles, st source.Status, marks Marks, nameW int) {
 	tone := lipgloss.NewStyle().Foreground(s.tone(st)).Bold(true)
 	detail := st.Description
 	if st.Error != "" {
@@ -57,8 +56,12 @@ func printStatus(b *strings.Builder, s styles, st source.Status, hidden *state.S
 		detail)
 	hiddenN := 0
 	for _, inc := range st.Incidents {
-		if hidden.Has(incidentKey(st, inc)) {
+		if marks.Hidden.Has(incidentKey(st, inc)) {
 			hiddenN++
+			continue
+		}
+		if marks.acked(st, inc) {
+			fmt.Fprintf(b, "    %s %s\n", lipgloss.NewStyle().Foreground(s.ok).Render("✓"), s.mutedTxt.Render(inc.Name+" (acknowledged)"))
 			continue
 		}
 		fmt.Fprintf(b, "    %s %s\n", s.key.Render("›"), lipgloss.NewStyle().Foreground(s.cyan).Render(inc.Name))

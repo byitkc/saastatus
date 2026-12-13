@@ -17,6 +17,7 @@ const (
 	groupDegraded
 	groupInfo
 	groupUnreachable
+	groupAcked
 	groupOperational
 	groupChecking
 )
@@ -24,7 +25,7 @@ const (
 func (g group) title() string {
 	switch g {
 	case groupStarred:
-		return "★ STARRED"
+		return "STARRED"
 	case groupCritical:
 		return "CRITICAL"
 	case groupDegraded:
@@ -33,10 +34,34 @@ func (g group) title() string {
 		return "INFO"
 	case groupUnreachable:
 		return "UNREACHABLE"
+	case groupAcked:
+		return "ACKNOWLEDGED"
 	case groupOperational:
 		return "OPERATIONAL"
 	default:
 		return "CHECKING"
+	}
+}
+
+// icon is the emoji shown before a section's title.
+func (g group) icon() string {
+	switch g {
+	case groupStarred:
+		return "⭐"
+	case groupCritical:
+		return "🔥"
+	case groupDegraded:
+		return "🐢"
+	case groupInfo:
+		return "🔧"
+	case groupUnreachable:
+		return "👻"
+	case groupAcked:
+		return "👀"
+	case groupOperational:
+		return "✅"
+	default:
+		return "⏳"
 	}
 }
 
@@ -52,6 +77,8 @@ func (s styles) groupTone(g group) color.Color {
 		return s.maintenance
 	case groupUnreachable:
 		return s.unknown
+	case groupAcked:
+		return s.purple
 	case groupOperational:
 		return s.ok
 	default:
@@ -61,16 +88,17 @@ func (s styles) groupTone(g group) color.Color {
 
 // id is the group's name in --json output.
 func (g group) id() string {
-	if g == groupStarred {
-		return "starred"
-	}
 	return strings.ToLower(g.title())
 }
 
-// groupOf is the section st is listed in: starred pages are pinned above every status.
-func groupOf(st source.Status, starred bool) group {
-	if starred {
+// groupOf is the section st is listed in, given whether it is starred and fully acknowledged:
+// starred pages are pinned above every status, and a fully acknowledged one keeps its place.
+func groupOf(st source.Status, starred, acked bool) group {
+	switch {
+	case starred:
 		return groupStarred
+	case acked:
+		return groupAcked
 	}
 	switch st.Indicator {
 	case source.Critical:
@@ -89,11 +117,11 @@ func groupOf(st source.Status, starred bool) group {
 }
 
 // order returns a copy of statuses in list order: by section, then worst first, then by name.
-func order(statuses []source.Status, starred func(id string) bool) []source.Status {
+func order(statuses []source.Status, groupOf func(source.Status) group) []source.Status {
 	sorted := append([]source.Status(nil), statuses...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		a, b := sorted[i], sorted[j]
-		if ga, gb := groupOf(a, starred(a.ID)), groupOf(b, starred(b.ID)); ga != gb {
+		if ga, gb := groupOf(a), groupOf(b); ga != gb {
 			return ga < gb
 		}
 		if a.Indicator.Rank() != b.Indicator.Rank() {
@@ -111,10 +139,10 @@ type section struct {
 }
 
 // sections splits ordered statuses into their groups.
-func sections(statuses []source.Status, starred func(id string) bool) []section {
+func sections(statuses []source.Status, groupOf func(source.Status) group) []section {
 	var out []section
 	for i, st := range statuses {
-		g := groupOf(st, starred(st.ID))
+		g := groupOf(st)
 		if n := len(out); n > 0 && out[n-1].group == g {
 			out[n-1].end = i + 1
 			continue

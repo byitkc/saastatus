@@ -51,7 +51,7 @@ Stable, snake_case, one object on stdout:
       "id": "statuspage https://www.githubstatus.com",  // "<kind> <url>", unique
       "name": "GitHub",
       "url": "https://www.githubstatus.com",
-      "section": "degraded",  // starred | critical | degraded | info | unreachable | operational | checking
+      "section": "degraded",  // starred | critical | degraded | info | unreachable | acknowledged | operational | checking
       "indicator": "major",   // none | minor | major | critical | maintenance | unknown
       "label": "Major",       // human word: Operational, Minor, Major, Critical, Maintenance, Error, Checking
       "description": "Partial System Outage",
@@ -61,7 +61,8 @@ Stable, snake_case, one object on stdout:
       "incidents": [{
         "id": "…", "name": "…", "status": "investigating", "impact": "major", "url": "…",
         "updated_at": "…",    // omitted when the page doesn't give one
-        "components": ["Actions"]
+        "components": ["Actions"],
+        "acknowledged": false // acknowledged in the TUI and unchanged since; "acknowledged" section = all are
       }],
       "hidden_incidents": 0,  // incidents the user hid in the TUI (not listed in "incidents")
       "filtered": 0           // components/incidents left out by the config's components filter

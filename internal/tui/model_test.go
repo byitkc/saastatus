@@ -62,7 +62,7 @@ func TestListSectionsStarsAndFold(t *testing.T) {
 	for _, s := range statuses {
 		cfg.Sources = append(cfg.Sources, s.Entry)
 	}
-	m := New(cfg, nil, nil, stars, emptySet(t), emptySettings(t), emptySnapshot(t))
+	m := New(cfg, nil, nil, Marks{Stars: stars, Hidden: emptySet(t), Acks: emptyAcks(t)}, emptySettings(t), emptySnapshot(t))
 	next, _ := m.Update(polledMsg{statuses: statuses, at: time.Now()})
 	m = next.(Model)
 
@@ -88,7 +88,7 @@ func TestListSectionsStarsAndFold(t *testing.T) {
 	}
 	m = press(t, m, "c") // fold again
 	want = []string{
-		"# ★ STARRED 1", ">Ops2",
+		"# STARRED 1", ">Ops2",
 		"# CRITICAL 1", "Crit",
 		"# DEGRADED 2", "Major", "Minor",
 		"# INFO 1", "Maint",
@@ -124,6 +124,19 @@ func emptySet(t *testing.T) *state.Set {
 	return s
 }
 
+func emptyAcks(t *testing.T) *state.Acks {
+	t.Helper()
+	a, err := state.LoadAcks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func emptyMarks(t *testing.T) Marks {
+	return Marks{Stars: emptySet(t), Hidden: emptySet(t), Acks: emptyAcks(t)}
+}
+
 func emptySettings(t *testing.T) *state.Settings {
 	t.Helper()
 	s, err := state.LoadSettings(t.TempDir())
@@ -146,7 +159,7 @@ func TestSnapshotRestoresStatusesAndTiming(t *testing.T) {
 	dir := t.TempDir()
 	crit, ops := st("Crit", source.Critical, ""), st("Ops", source.None, "")
 	cfg := config.Config{Interval: 5 * time.Minute, Sources: []source.Entry{crit.Entry, ops.Entry}}
-	first := New(cfg, nil, nil, emptySet(t), emptySet(t), emptySettings(t), func() *state.Snapshot {
+	first := New(cfg, nil, nil, emptyMarks(t), emptySettings(t), func() *state.Snapshot {
 		s, err := state.LoadSnapshot(dir)
 		if err != nil {
 			t.Fatal(err)
@@ -162,7 +175,7 @@ func TestSnapshotRestoresStatusesAndTiming(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return New(cfg, nil, nil, emptySet(t), emptySet(t), emptySettings(t), s)
+		return New(cfg, nil, nil, emptyMarks(t), emptySettings(t), s)
 	}
 
 	// Relaunched within the interval: the saved statuses show and the next check keeps its time.
@@ -207,7 +220,7 @@ func TestIntervalKeys(t *testing.T) {
 	}
 	ops := st("Ops", source.None, "")
 	// The config's interval holds until +/- saves another.
-	m := New(config.Config{Interval: 2 * time.Minute, Sources: []source.Entry{ops.Entry}}, nil, nil, emptySet(t), emptySet(t), settings, emptySnapshot(t))
+	m := New(config.Config{Interval: 2 * time.Minute, Sources: []source.Entry{ops.Entry}}, nil, nil, emptyMarks(t), settings, emptySnapshot(t))
 	at := time.Now()
 	next, _ := m.Update(polledMsg{statuses: []source.Status{ops}, at: at})
 	m = next.(Model)
@@ -247,7 +260,7 @@ func TestIntervalKeys(t *testing.T) {
 	}
 
 	// A saved interval replaces the config's on the next run.
-	if m := New(config.Config{Interval: 5 * time.Minute}, nil, nil, emptySet(t), emptySet(t), settings, emptySnapshot(t)); m.cfg.Interval != 90*time.Second {
+	if m := New(config.Config{Interval: 5 * time.Minute}, nil, nil, emptyMarks(t), settings, emptySnapshot(t)); m.cfg.Interval != 90*time.Second {
 		t.Fatalf("restored interval = %s", m.cfg.Interval)
 	}
 }
@@ -267,7 +280,8 @@ func TestWriteJSON(t *testing.T) {
 
 	var b strings.Builder
 	at := time.Date(2026, 12, 12, 9, 30, 0, 0, time.UTC)
-	if err := WriteJSON(&b, at, []source.Status{down, maint, crit, ops}, stars, hidden); err != nil {
+	marks := Marks{Stars: stars, Hidden: hidden, Acks: emptyAcks(t)}
+	if err := WriteJSON(&b, at, []source.Status{down, maint, crit, ops}, marks); err != nil {
 		t.Fatal(err)
 	}
 	var got struct {
@@ -283,8 +297,9 @@ func TestWriteJSON(t *testing.T) {
 			Starred                                bool
 			Components                             []struct{ Name, Status string }
 			Incidents                              []struct {
-				ID        string
-				UpdatedAt *time.Time `json:"updated_at"`
+				ID           string
+				UpdatedAt    *time.Time `json:"updated_at"`
+				Acknowledged bool
 			}
 			HiddenIncidents int `json:"hidden_incidents"`
 		}
@@ -319,9 +334,42 @@ func TestWriteJSON(t *testing.T) {
 		t.Errorf("failed page = %+v", d)
 	}
 
+	// Acknowledging the last visible incident moves Crit to the acknowledged section.
+	if err := marks.Acks.Change(map[string]state.Ack{incidentKey(crit, crit.Incidents[1]): ackOf(crit.Incidents[1])}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sectionOf := func(statuses ...source.Status) (string, bool) {
+		t.Helper()
+		b.Reset()
+		if err := WriteJSON(&b, at, statuses, marks); err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Pages []struct {
+				Section   string
+				Incidents []struct{ Acknowledged bool }
+			}
+		}
+		if err := json.Unmarshal([]byte(b.String()), &out); err != nil {
+			t.Fatal(err)
+		}
+		p := out.Pages[0]
+		return p.Section, p.Incidents[0].Acknowledged
+	}
+	if sec, acked := sectionOf(crit); sec != "acknowledged" || !acked {
+		t.Errorf("acknowledged: section %q, incident acknowledged %v", sec, acked)
+	}
+	// An update since the acknowledgement ends it, though nothing has forgotten it yet.
+	updated := crit
+	updated.Incidents = []source.Incident{crit.Incidents[0], crit.Incidents[1]}
+	updated.Incidents[1].UpdatedAt = updated.Incidents[1].UpdatedAt.Add(time.Minute)
+	if sec, acked := sectionOf(updated); sec != "critical" || acked {
+		t.Errorf("lapsed: section %q, incident acknowledged %v", sec, acked)
+	}
+
 	// Before any check: checked_at is null and every page is still checking.
 	b.Reset()
-	if err := WriteJSON(&b, time.Time{}, []source.Status{source.Pending(ops.Entry)}, emptySet(t), hidden); err != nil {
+	if err := WriteJSON(&b, time.Time{}, []source.Status{source.Pending(ops.Entry)}, emptyMarks(t)); err != nil {
 		t.Fatal(err)
 	}
 	got.CheckedAt = &at
@@ -374,7 +422,7 @@ func TestIncidentNavigationAndHiding(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Sources: []source.Entry{crit.Entry, ops.Entry}}
-	m := New(cfg, nil, nil, emptySet(t), hidden, emptySettings(t), emptySnapshot(t))
+	m := New(cfg, nil, nil, Marks{Stars: emptySet(t), Hidden: hidden, Acks: emptyAcks(t)}, emptySettings(t), emptySnapshot(t))
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m = next.(Model)
 	poll := func(statuses ...source.Status) {
@@ -448,7 +496,7 @@ func TestIncidentNavigationAndHiding(t *testing.T) {
 func TestIncidentCursorFollowsPolls(t *testing.T) {
 	crit := st("Crit", source.Critical, "")
 	crit.Incidents = []source.Incident{{ID: "a"}, {ID: "b"}}
-	m := New(config.Config{Sources: []source.Entry{crit.Entry}}, nil, nil, emptySet(t), emptySet(t), emptySettings(t), emptySnapshot(t))
+	m := New(config.Config{Sources: []source.Entry{crit.Entry}}, nil, nil, emptyMarks(t), emptySettings(t), emptySnapshot(t))
 	next, _ := m.Update(polledMsg{statuses: []source.Status{crit}, at: time.Now()})
 	m = press(t, pressCode(t, next.(Model), tea.KeyTab), "j")
 
