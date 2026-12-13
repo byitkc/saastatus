@@ -387,6 +387,11 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if st, ok := m.current(); ok {
 			if err := m.Stars.Toggle(st.ID); err != nil {
 				m.warning = oneLine("stars not saved: " + err.Error())
+			} else if next := m.step(m.cursor, 1); next >= 0 {
+				// Stay where the list was instead of following the page to its new section.
+				m.selected = m.items[next].key
+			} else if prev := m.step(m.cursor, -1); prev >= 0 {
+				m.selected = m.items[prev].key
 			}
 			m.rebuild()
 		}

@@ -131,6 +131,7 @@ type Status struct {
 // newAdapters returns an adapter for each supported kind.
 func newAdapters(client *http.Client) map[string]Adapter {
 	return map[string]Adapter{
+		"aws":        aws{client: client},
 		"statuspage": statuspage{client: client},
 		"statusio":   &statusio{client: client, pages: map[string]statusioPage{}},
 		"microsoft":  microsoft{client: client},
@@ -191,6 +192,18 @@ func (c *Checker) Detect(ctx context.Context, url string) (string, error) {
 		reasons[i] = kind + ": " + c.describe(errs[i])
 	}
 	return "", fmt.Errorf("no supported status page found (%s)", strings.Join(reasons, "; "))
+}
+
+// DetectAll runs Detect on every url concurrently and returns the kinds and errors in url order.
+func (c *Checker) DetectAll(ctx context.Context, urls []string) ([]string, []error) {
+	kinds := make([]string, len(urls))
+	errs := make([]error, len(urls))
+	var wg sync.WaitGroup
+	for i, url := range urls {
+		wg.Go(func() { kinds[i], errs[i] = c.Detect(ctx, url) })
+	}
+	wg.Wait()
+	return kinds, errs
 }
 
 // CheckAll checks every entry concurrently and returns their statuses in entry order.

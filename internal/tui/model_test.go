@@ -77,7 +77,8 @@ func TestListSectionsStarsAndFold(t *testing.T) {
 		t.Fatalf("after first poll:\n got %q\nwant %q", got, want)
 	}
 
-	// Unfold, star the last operational page: it moves to the top and stays selected.
+	// Unfold, star the last operational page: it moves to the top and, with no page after it,
+	// the selection stays put on the page before it.
 	m = press(t, press(t, m, "c"), "G")
 	if got := lines(m); got[len(got)-1] != ">Ops2" {
 		t.Fatalf("bottom after unfolding: %q", got)
@@ -86,7 +87,10 @@ func TestListSectionsStarsAndFold(t *testing.T) {
 	if !stars.Has(statuses[0].ID) {
 		t.Fatal("s did not star Ops2")
 	}
-	m = press(t, m, "c") // fold again
+	if got := lines(m); got[len(got)-1] != ">Ops1" {
+		t.Fatalf("after starring the last page: %q", got)
+	}
+	m = press(t, press(t, m, "c"), "g") // fold again, select the starred page
 	want = []string{
 		"# STARRED 1", ">Ops2",
 		"# CRITICAL 1", "Crit",
@@ -99,9 +103,9 @@ func TestListSectionsStarsAndFold(t *testing.T) {
 		t.Fatalf("starred and folded:\n got %q\nwant %q", got, want)
 	}
 
-	// Unstarring folds the page away; the selection moves to the folded header.
+	// Unstarring folds the page away; the selection moves on to the next page, not with it.
 	m = press(t, m, "s")
-	if got := lines(m); got[len(got)-1] != "># OPERATIONAL 2" {
+	if got := lines(m); got[1] != ">Crit" || got[len(got)-1] != "# OPERATIONAL 2" {
 		t.Fatalf("after unstarring: %q", got)
 	}
 	// The folded header is selectable from the keyboard and unfolds onto its first page.

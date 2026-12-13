@@ -18,7 +18,7 @@ A Go CLI that checks SaaS/cloud status pages (Atlassian Statuspage, Status.io, M
 | `saastatus-kind URL...` | Finding the `kind` for a new config entry. Prints a pasteable `- kind: … / url: …` entry per URL; exit 1 (reason on stderr) when a URL matches no format. | yes, once | nothing |
 
 - Build or install: `go build -o saastatus .` or `make install` (puts both binaries in `~/.local/bin`). `go run . --json` and `go run ./cmd/saastatus-kind URL` work from a clone.
-- Every config source needs a `kind`; a missing one is a config error (exit 1). An unsupported kind only warns on stderr and shows as an error on that page.
+- Every config source needs a `kind`; a missing one is a config error (exit 1). Run interactively (stdin and stderr are terminals), saastatus first offers to detect missing kinds and write them into the config; from a script it never prompts. An unsupported kind only warns on stderr and shows as an error on that page.
 - `--config path` picks another config file. With no flag, it's `~/.config/saastatus/config.yaml`; if that is missing, the first run writes a starter config there and says so on stderr.
 - A `--once` run takes at most the config's `timeout` (default 15s), because every page is checked concurrently.
 - Exit status is 0 even when pages are down or unreachable: read the output for that. Non-zero (1) means saastatus itself failed (bad config, corrupt state file, I/O error); the reason is on stderr, prefixed `saastatus:`.

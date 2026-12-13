@@ -2,8 +2,6 @@
 
 A terminal status board for SaaS and cloud provider status pages, built with [Bubble Tea](https://github.com/charmbracelet/bubbletea). It groups every configured page by status, shows the selected page's incidents and affected components, re-checks them on an interval, and raises a desktop notification and a chime when a page's status changes.
 
-A Go port of the [Cloud Status Orca plugin](https://github.com/byitkc/orca-cloudstatus).
-
 ```sh
 go install github.com/byitkc/saastatus@latest   # or download a build from the GitHub Releases page
 go install github.com/byitkc/saastatus/cmd/saastatus-kind@latest   # the kind finder (below)
@@ -152,10 +150,11 @@ Unknown keys are errors, so typos don't go unnoticed. A repeated `kind` + `url` 
 | `statusio` | [Status.io](https://status.io) | the page id from `<url>`'s HTML, then `https://api.status.io/1.0/status/<page id>` |
 | `microsoft` | [Microsoft service health](https://status.cloud.microsoft) | `/api/posts/<card>` for `/m365` (default) or `/azure` |
 | `railway` | [Railway status](https://status.railway.com) | `<url>/api/status`: active incidents and in-progress maintenance, rated by the worst component impact |
+| `aws` | [AWS Health Dashboard](https://health.aws.amazon.com/health/status) | `/public/currentevents` on `<url>`'s host: open events, rated by the worst event status. Components are `<region code> / <service>` (`us-east-1 / Amazon EC2`; `global` for events outside a region), so `components: ["us-*", "ca-*", "mx-*", "global"]` keeps North America |
 
 Microsoft's public page only posts widespread outages; incidents for a single service (Exchange Online, Teams, …) appear only in your tenant's Service health.
 
-Every source needs a `kind`; a source without one is a config error. A source with a kind saastatus doesn't support shows as an error on its row, with a warning at the top right of the TUI (and on stderr).
+Every source needs a `kind`; a source without one is a config error. When saastatus runs in a terminal and finds sources without a `kind`, it lists them and offers to detect them (as `saastatus-kind` does) and save the kinds it finds into the config file, leaving comments and formatting as they were. A source with a kind saastatus doesn't support shows as an error on its row, with a warning at the top right of the TUI (and on stderr).
 
 ### Finding a page's kind
 
