@@ -131,6 +131,7 @@ type Status struct {
 // newAdapters returns an adapter for each supported kind.
 func newAdapters(client *http.Client) map[string]Adapter {
 	return map[string]Adapter{
+		"aws":        aws{client: client},
 		"statuspage": statuspage{client: client},
 		"statusio":   &statusio{client: client, pages: map[string]statusioPage{}},
 		"microsoft":  microsoft{client: client},

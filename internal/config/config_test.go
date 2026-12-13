@@ -72,7 +72,7 @@ func TestParseRejects(t *testing.T) {
 		"zero timeout":   {"timeout: 0s\n", "positive"},
 		"missing url":    {"sources:\n  - kind: statusio\n", "sources[0]: url is required"},
 		"not http":       {"sources:\n  - kind: statuspage\n    url: status.example.test\n", "not an http(s) URL"},
-		"missing kind":   {"sources:\n  - url: https://a.test/\n", "sources[0]: kind is required, one of microsoft, railway, statusio, statuspage (saastatus-kind https://a.test finds it)"},
+		"missing kind":   {"sources:\n  - url: https://a.test/\n", "sources[0]: kind is required, one of aws, microsoft, railway, statusio, statuspage (saastatus-kind https://a.test finds it)"},
 		"empty pattern":  {"sources:\n  - kind: statuspage\n    url: https://a.test\n    components: [\"\"]\n", "sources[0].components: empty component pattern"},
 	} {
 		if _, err := Parse([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {

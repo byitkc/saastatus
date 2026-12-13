@@ -22,6 +22,7 @@ notifications:
 #   statusio    Status.io hosted page, e.g. https://status.connectwise.com
 #   microsoft   https://status.cloud.microsoft/m365 (default) or /azure; only widespread outages
 #   railway     https://status.railway.com
+#   aws         https://health.aws.amazon.com/health/status; components are `<region> / <service>`
 sources:
   - kind: statuspage
     url: https://www.githubstatus.com

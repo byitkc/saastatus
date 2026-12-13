@@ -283,7 +283,7 @@ func TestDetect(t *testing.T) {
 	}
 	// Any JSON at a format's API path isn't enough.
 	_, err := c.Detect(context.Background(), srv.URL+"/json")
-	want := `no supported status page found (microsoft: Unknown Microsoft service "json" (use /m365 or /azure); ` +
+	want := `no supported status page found (aws: HTTP 404; microsoft: Unknown Microsoft service "json" (use /m365 or /azure); ` +
 		`railway: Not a Railway status API; statusio: HTTP 404; statuspage: Not a Statuspage summary.json)`
 	if err == nil || err.Error() != want {
 		t.Errorf("json: err = %v", err)
