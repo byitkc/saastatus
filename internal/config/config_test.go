@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ sources:
 	if !reflect.DeepEqual(cfg.UnknownKinds, []string{"rss"}) {
 		t.Errorf("unknown kinds = %v", cfg.UnknownKinds)
 	}
-	if cfg.Interval != 2*time.Minute || cfg.Timeout != defaultTimeout {
+	if cfg.Interval != 2*time.Minute || cfg.Timeout != DefaultTimeout {
 		t.Errorf("interval %s, timeout %s", cfg.Interval, cfg.Timeout)
 	}
 }
@@ -52,7 +53,7 @@ func TestParseDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Interval: defaultInterval, Timeout: defaultTimeout, Notifications: Notifications{Desktop: true, Sound: true}}
+	want := Config{Interval: defaultInterval, Timeout: DefaultTimeout, Notifications: Notifications{Desktop: true, Sound: true}}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("got %+v", cfg)
 	}
@@ -94,5 +95,51 @@ func TestLoadOrCreateWritesDefault(t *testing.T) {
 	}
 	if _, created, err := LoadOrCreate(path); err != nil || created {
 		t.Errorf("second load: created %v, err %v", created, err)
+	}
+}
+
+func TestSetKinds(t *testing.T) {
+	in := `# watch these
+sources:
+  - url: https://a.test   # first
+    name: A
+  - kind: statuspage
+    url: https://b.test
+  - name: C
+    url: https://c.test
+  - kind: ""
+    url: https://d.test
+  - {url: https://e.test}
+  - url: https://f.test
+`
+	missing, err := FindMissingKinds([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var urls []string
+	for _, m := range missing {
+		urls = append(urls, m.URL)
+	}
+	if want := []string{"https://a.test", "https://c.test", "https://f.test"}; !slices.Equal(urls, want) {
+		t.Fatalf("missing = %v, want %v", urls, want)
+	}
+	got := string(SetKinds([]byte(in), missing, []string{"statusio", "statuspage", ""}))
+	want := `# watch these
+sources:
+  - kind: statusio
+    url: https://a.test   # first
+    name: A
+  - kind: statuspage
+    url: https://b.test
+  - kind: statuspage
+    name: C
+    url: https://c.test
+  - kind: ""
+    url: https://d.test
+  - {url: https://e.test}
+  - url: https://f.test
+`
+	if got != want {
+		t.Errorf("SetKinds =\n%s\nwant\n%s", got, want)
 	}
 }

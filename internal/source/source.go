@@ -193,6 +193,18 @@ func (c *Checker) Detect(ctx context.Context, url string) (string, error) {
 	return "", fmt.Errorf("no supported status page found (%s)", strings.Join(reasons, "; "))
 }
 
+// DetectAll runs Detect on every url concurrently and returns the kinds and errors in url order.
+func (c *Checker) DetectAll(ctx context.Context, urls []string) ([]string, []error) {
+	kinds := make([]string, len(urls))
+	errs := make([]error, len(urls))
+	var wg sync.WaitGroup
+	for i, url := range urls {
+		wg.Go(func() { kinds[i], errs[i] = c.Detect(ctx, url) })
+	}
+	wg.Wait()
+	return kinds, errs
+}
+
 // CheckAll checks every entry concurrently and returns their statuses in entry order.
 func (c *Checker) CheckAll(ctx context.Context, entries []Entry) []Status {
 	out := make([]Status, len(entries))

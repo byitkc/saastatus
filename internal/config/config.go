@@ -25,7 +25,8 @@ var Default []byte
 
 const (
 	defaultInterval = 5 * time.Minute
-	defaultTimeout  = 15 * time.Second
+	// DefaultTimeout bounds each page's check when the config doesn't set timeout.
+	DefaultTimeout = 15 * time.Second
 )
 
 // The check interval's bounds, and the step the TUI's +/- change it by.
@@ -122,7 +123,7 @@ func Parse(data []byte) (Config, error) {
 
 	cfg := Config{
 		Interval: defaultInterval,
-		Timeout:  defaultTimeout,
+		Timeout:  DefaultTimeout,
 		Notifications: Notifications{
 			Desktop:       true,
 			Sound:         true,
@@ -181,4 +182,80 @@ func Parse(data []byte) (Config, error) {
 		})
 	}
 	return cfg, nil
+}
+
+// MissingKind is a source in a config file without a kind.
+type MissingKind struct {
+	// URL is the source's url as NormalizeURL returns it.
+	URL string
+	// line and column (1-based) are where the source's first key starts.
+	line, column int
+}
+
+// FindMissingKinds lists the block-style sources in data that have a valid url but no kind, in
+// file order. Sources it can't fix (flow style, bad url, an empty kind key) are left for Parse to
+// report.
+func FindMissingKinds(data []byte) ([]MissingKind, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	var sources *yaml.Node
+	root := doc.Content[0].Content
+	for i := 0; i+1 < len(root); i += 2 {
+		if root[i].Value == "sources" {
+			sources = root[i+1]
+		}
+	}
+	if sources == nil || sources.Kind != yaml.SequenceNode {
+		return nil, nil
+	}
+	var missing []MissingKind
+	for _, s := range sources.Content {
+		if s.Kind != yaml.MappingNode || s.Style&yaml.FlowStyle != 0 || len(s.Content) == 0 {
+			continue
+		}
+		var hasKind bool
+		var url string
+		for i := 0; i+1 < len(s.Content); i += 2 {
+			switch s.Content[i].Value {
+			case "kind":
+				hasKind = true
+			case "url":
+				url = s.Content[i+1].Value
+			}
+		}
+		if hasKind {
+			continue
+		}
+		raw, err := source.NormalizeURL(url)
+		if err != nil {
+			continue
+		}
+		missing = append(missing, MissingKind{URL: raw, line: s.Content[0].Line, column: s.Content[0].Column})
+	}
+	return missing, nil
+}
+
+// SetKinds returns data with kinds[i] added as the first key of missing[i]'s source, keeping the
+// rest of the file (comments, order, formatting) as it was. An empty kind leaves its source alone.
+func SetKinds(data []byte, missing []MissingKind, kinds []string) []byte {
+	lines := strings.SplitAfter(string(data), "\n")
+	// Insert from the bottom up so earlier line numbers stay valid.
+	for i := len(missing) - 1; i >= 0; i-- {
+		m, kind := missing[i], kinds[i]
+		if kind == "" || m.line < 1 || m.line > len(lines) {
+			continue
+		}
+		line := lines[m.line-1]
+		col := m.column - 1
+		if col > len(line) {
+			continue
+		}
+		lines[m.line-1] = line[:col] + "kind: " + kind + "\n" + strings.Repeat(" ", col) + line[col:]
+	}
+	return []byte(strings.Join(lines, ""))
 }

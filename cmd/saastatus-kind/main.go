@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/byitkc/saastatus/internal/source"
@@ -29,22 +28,18 @@ func main() {
 		os.Exit(2)
 	}
 
-	args := flag.Args()
-	urls := make([]string, len(args))
-	kinds := make([]string, len(args))
-	errs := make([]error, len(args))
-	checker := source.NewChecker(&http.Client{}, *timeout)
-	var wg sync.WaitGroup
-	for i, arg := range args {
-		wg.Go(func() {
-			if urls[i], errs[i] = source.NormalizeURL(arg); errs[i] == nil {
-				kinds[i], errs[i] = checker.Detect(context.Background(), urls[i])
-			}
-		})
-	}
-	wg.Wait()
-
 	failed := false
+	var args, urls []string
+	for _, arg := range flag.Args() {
+		url, err := source.NormalizeURL(arg)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "saastatus-kind: %s: %v\n", arg, err)
+			failed = true
+			continue
+		}
+		args, urls = append(args, arg), append(urls, url)
+	}
+	kinds, errs := source.NewChecker(&http.Client{}, *timeout).DetectAll(context.Background(), urls)
 	for i, err := range errs {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "saastatus-kind: %s: %v\n", args[i], err)

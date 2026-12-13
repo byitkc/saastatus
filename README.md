@@ -153,7 +153,7 @@ Unknown keys are errors, so typos don't go unnoticed. A repeated `kind` + `url` 
 
 Microsoft's public page only posts widespread outages; incidents for a single service (Exchange Online, Teams, …) appear only in your tenant's Service health.
 
-Every source needs a `kind`; a source without one is a config error. A source with a kind saastatus doesn't support shows as an error on its row, with a warning at the top right of the TUI (and on stderr).
+Every source needs a `kind`; a source without one is a config error. When saastatus runs in a terminal and finds sources without a `kind`, it lists them and offers to detect them (as `saastatus-kind` does) and save the kinds it finds into the config file, leaving comments and formatting as they were. A source with a kind saastatus doesn't support shows as an error on its row, with a warning at the top right of the TUI (and on stderr).
 
 ### Finding a page's kind
 
