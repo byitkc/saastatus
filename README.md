@@ -2,8 +2,6 @@
 
 A terminal status board for SaaS and cloud provider status pages, built with [Bubble Tea](https://github.com/charmbracelet/bubbletea). It groups every configured page by status, shows the selected page's incidents and affected components, re-checks them on an interval, and raises a desktop notification and a chime when a page's status changes.
 
-A Go port of the [Cloud Status Orca plugin](https://github.com/byitkc/orca-cloudstatus).
-
 ```sh
 go install github.com/byitkc/saastatus@latest   # or download a build from the GitHub Releases page
 go install github.com/byitkc/saastatus/cmd/saastatus-kind@latest   # the kind finder (below)
