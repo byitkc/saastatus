@@ -81,6 +81,13 @@ type Incident struct {
 	URL    string
 	// UpdatedAt is zero when the page doesn't say.
 	UpdatedAt time.Time
+	// StartedAt is when it began or, for an upcoming maintenance, is scheduled to; zero when the
+	// page doesn't say.
+	StartedAt time.Time
+	// EndsAt is when a maintenance is scheduled to end; zero when the page doesn't say.
+	EndsAt time.Time
+	// Update is the text of the vendor's latest update; empty when the page doesn't say.
+	Update string
 	// Components names the components it affects, as Report.Components names them; empty when
 	// the page doesn't say.
 	Components []string
@@ -96,6 +103,9 @@ type Report struct {
 	Components []Component
 	// Incidents holds unresolved incidents, then in-progress maintenances.
 	Incidents []Incident
+	// Upcoming holds scheduled maintenances that haven't started, soonest first as the page
+	// lists them; the Checker keeps the ones within its lookahead.
+	Upcoming []Incident
 	// Hidden counts the affected components and incidents the entry's Filter left out.
 	Hidden int
 }
@@ -124,8 +134,45 @@ type Entry struct {
 type Status struct {
 	Entry
 	Report
-	// Error is empty unless the check failed, in which case Indicator is Unknown.
+	// Error is empty unless the last check failed. Indicator is then Unknown, unless the status
+	// is stale: it keeps the last good Report (see Carry).
 	Error string
+	// Failures counts the checks in a row that failed; 0 after one that didn't.
+	Failures int
+	// ReadAt is when Report was read; zero when it never was.
+	ReadAt time.Time
+}
+
+// Stale reports whether the last check failed and the status shows an earlier check's report.
+func (s Status) Stale() bool { return s.Error != "" && s.Indicator != Unknown }
+
+// MaxFailures is how many checks in a row may fail before a page shows as unreachable; until
+// then it keeps its last good report, marked stale.
+const MaxFailures = 3
+
+// Carry returns next, in its order, with each failed check resolved against prev's status of the
+// same page: it counts the failures in a row and, while there are fewer than MaxFailures, keeps
+// the last good report.
+func Carry(prev, next []Status) []Status {
+	byID := make(map[string]Status, len(prev))
+	for _, p := range prev {
+		byID[p.ID] = p
+	}
+	out := make([]Status, len(next))
+	for i, s := range next {
+		if s.Error != "" {
+			p, ok := byID[s.ID]
+			s.Failures = 1
+			if ok && p.Error != "" {
+				s.Failures = p.Failures + 1
+			}
+			if ok && p.Indicator != Unknown && s.Failures < MaxFailures {
+				s.Report, s.ReadAt = p.Report, p.ReadAt
+			}
+		}
+		out[i] = s
+	}
+	return out
 }
 
 // newAdapters returns an adapter for each supported kind.
@@ -160,13 +207,29 @@ func NormalizeURL(raw string) (string, error) {
 
 // Checker checks entries with the registered adapters.
 type Checker struct {
-	adapters map[string]Adapter
-	timeout  time.Duration
+	adapters  map[string]Adapter
+	timeout   time.Duration
+	lookahead time.Duration
 }
 
-// NewChecker gives each check its own timeout.
-func NewChecker(client *http.Client, timeout time.Duration) *Checker {
-	return &Checker{adapters: newAdapters(client), timeout: timeout}
+// NewChecker gives each check its own timeout, and keeps the upcoming maintenances that start
+// within lookahead (none when it is 0).
+func NewChecker(client *http.Client, timeout, lookahead time.Duration) *Checker {
+	return &Checker{adapters: newAdapters(client), timeout: timeout, lookahead: lookahead}
+}
+
+// retryDelay is the pause before a check's one retry.
+var retryDelay = time.Second
+
+// retryable reports whether err may pass on its own: a server error, or a request that failed
+// for a reason other than the check running out of time.
+func retryable(err error) bool {
+	var status httpError
+	if errors.As(err, &status) {
+		return status.Code >= 500
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)
 }
 
 // Detect finds the kind of the page at url (as NormalizeURL returns it) by trying every adapter at
@@ -225,14 +288,40 @@ func (c *Checker) check(ctx context.Context, entry Entry) Status {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	report, err := adapter.Check(ctx, entry.URL)
+	if err != nil && retryable(err) {
+		// Once, within the same timeout.
+		select {
+		case <-time.After(retryDelay):
+			report, err = adapter.Check(ctx, entry.URL)
+		case <-ctx.Done():
+		}
+	}
 	if err != nil {
 		return failed(entry, c.describe(err))
 	}
 	if entry.DisplayName != "" {
 		report.Name = entry.DisplayName
 	}
+	now := time.Now()
+	report.Upcoming = within(report.Upcoming, now, c.lookahead)
 	report = entry.Filter.Apply(report)
-	return Status{Entry: entry, Report: report}
+	return Status{Entry: entry, Report: report, ReadAt: now}
+}
+
+// within keeps the maintenances that start before now+lookahead and haven't ended by now. One
+// without a start time can't be placed, so it is left out.
+func within(upcoming []Incident, now time.Time, lookahead time.Duration) []Incident {
+	if lookahead <= 0 {
+		return nil
+	}
+	var out []Incident
+	for _, m := range upcoming {
+		if m.StartedAt.IsZero() || !m.StartedAt.Before(now.Add(lookahead)) || !m.EndsAt.IsZero() && !m.EndsAt.After(now) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // describe words an adapter's error for display: a timeout as such, a request error without
@@ -278,7 +367,12 @@ const maxBody = 16 << 20
 
 const userAgent = "saastatus (+https://github.com/byitkc/saastatus)"
 
-// get fetches target and returns its body; a non-2xx response is an error.
+// httpError is a non-2xx response.
+type httpError struct{ Code int }
+
+func (e httpError) Error() string { return fmt.Sprintf("HTTP %d", e.Code) }
+
+// get fetches target and returns its body; a non-2xx response is an httpError.
 func get(ctx context.Context, client *http.Client, target, accept string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -292,7 +386,7 @@ func get(ctx context.Context, client *http.Client, target, accept string) ([]byt
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
+		return nil, httpError{res.StatusCode}
 	}
 	return io.ReadAll(io.LimitReader(res.Body, maxBody))
 }

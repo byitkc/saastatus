@@ -53,7 +53,10 @@ func TestParseDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Interval: defaultInterval, Timeout: DefaultTimeout, Notifications: Notifications{Desktop: true, Sound: true}}
+	want := Config{
+		Interval: defaultInterval, Timeout: DefaultTimeout, MaintenanceLookahead: DefaultLookahead,
+		Notifications: Notifications{Desktop: true, Sound: true},
+	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("got %+v", cfg)
 	}

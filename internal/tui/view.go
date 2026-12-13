@@ -193,11 +193,16 @@ func (m Model) row(st source.Status, w int, selected bool) string {
 	if selected {
 		nameStyle = nameStyle.Bold(true)
 	}
-	text := ansi.Truncate(st.Name, nameW, "…")
-	// A starred page stays pinned when fully acknowledged, so it says so here.
-	if bell := " " + mutedBell; m.Stars.Has(st.ID) && m.fullyAcked(st) {
-		text = ansi.Truncate(st.Name, nameW-lipgloss.Width(bell), "…") + bell
+	// A starred page stays pinned when fully acknowledged, so it says so here; a stale page says
+	// its last check failed.
+	suffix := ""
+	if m.Stars.Has(st.ID) && m.fullyAcked(st) {
+		suffix += " " + mutedBell
 	}
+	if st.Stale() {
+		suffix += " " + staleMark
+	}
+	text := ansi.Truncate(st.Name, nameW-lipgloss.Width(suffix), "…") + suffix
 	name := style(nameStyle).Width(nameW).Render(text)
 	return m.cursorBar(selected) + glyph + name + lbl
 }
@@ -275,6 +280,10 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 	add("")
 
 	switch {
+	case st.Stale():
+		add(s.badge("STALE", s.major))
+		wrap(lipgloss.NewStyle().Foreground(s.major), 0, staleText(st, m.now))
+		add("")
 	case st.Error != "":
 		add(s.badge("ERROR", s.critical))
 		wrap(lipgloss.NewStyle().Foreground(s.critical), 0, st.Error)
@@ -330,11 +339,20 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 					meta = append(meta, part)
 				}
 			}
+			if !inc.StartedAt.IsZero() {
+				meta = append(meta, "started "+ago(m.now.Sub(inc.StartedAt)))
+			}
 			if !inc.UpdatedAt.IsZero() {
 				meta = append(meta, "updated "+ago(m.now.Sub(inc.UpdatedAt)))
 			}
+			if !inc.EndsAt.IsZero() {
+				meta = append(meta, "until "+clockTime(inc.EndsAt, m.now))
+			}
 			if len(meta) > 0 {
 				wrap(s.mutedTxt, 4, strings.Join(meta, " · "))
+			}
+			if inc.Update != "" && !isHidden && !acked {
+				wrap(lipgloss.NewStyle().Foreground(s.text), 4, inc.Update)
 			}
 			spans = append(spans, [2]int{start, len(lines)})
 		}
@@ -355,7 +373,17 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 		}
 	}
 
-	if st.Indicator == source.None && len(st.Incidents) == 0 && len(st.Components) == 0 {
+	if len(st.Upcoming) > 0 {
+		add("")
+		add(s.heading.Render("UPCOMING MAINTENANCE") + s.mutedTxt.Render(fmt.Sprintf(" %d", len(st.Upcoming))))
+		for _, u := range st.Upcoming {
+			add(lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Foreground(s.maintenance).Render("◆ "),
+				lipgloss.NewStyle().Foreground(s.text).Width(w-2).Render(u.Name)))
+			wrap(s.mutedTxt, 2, upcomingWhen(u, m.now))
+		}
+	}
+
+	if st.Indicator == source.None && len(st.Incidents) == 0 && len(st.Components) == 0 && len(st.Upcoming) == 0 {
 		add("")
 		wrap(lipgloss.NewStyle().Foreground(s.ok), 0, "✨ All systems go. Nothing to report.")
 	}
@@ -404,21 +432,63 @@ func (m Model) statusLine() string {
 // mutedBell marks a fully acknowledged page.
 const mutedBell = "🔕"
 
+// staleMark marks a page showing an earlier check because its last one failed.
+const staleMark = "⚠"
+
+// staleText says why a stale page shows what it does.
+func staleText(st source.Status, now time.Time) string {
+	from := "an earlier check"
+	if !st.ReadAt.IsZero() {
+		from = "the check from " + ago(now.Sub(st.ReadAt))
+	}
+	return fmt.Sprintf("The last check failed (%s); showing %s. Unreachable after %d failed checks in a row (%d so far).",
+		st.Error, from, source.MaxFailures, st.Failures)
+}
+
+// upcomingWhen words an upcoming maintenance's window: "Mon 07:00 – 11:00 · in 17h".
+func upcomingWhen(u source.Incident, now time.Time) string {
+	when := clockTime(u.StartedAt, now)
+	if !u.EndsAt.IsZero() {
+		when += " – " + clockTime(u.EndsAt, u.StartedAt)
+	}
+	if d := u.StartedAt.Sub(now); d > 0 {
+		when += " · in " + span(d)
+	} else {
+		when += " · due " + ago(-d)
+	}
+	return when
+}
+
+// clockTime is t in local time: just the time when it falls on ref's day, else with the weekday.
+func clockTime(t, ref time.Time) string {
+	t, ref = t.Local(), ref.Local()
+	if t.YearDay() == ref.YearDay() && t.Year() == ref.Year() {
+		return t.Format("15:04")
+	}
+	return t.Format("Mon 15:04")
+}
+
 // humanize turns "partial_outage" into "partial outage".
 func humanize(s string) string { return strings.ReplaceAll(s, "_", " ") }
 
 func ago(d time.Duration) string {
-	switch {
-	case d < 5*time.Second:
+	if d < 5*time.Second {
 		return "just now"
+	}
+	return span(d) + " ago"
+}
+
+// span words a duration in its largest whole unit: 42s, 5m, 17h, 3d.
+func span(d time.Duration) string {
+	switch {
 	case d < time.Minute:
-		return fmt.Sprintf("%ds ago", int(d.Seconds()))
+		return fmt.Sprintf("%ds", int(d.Seconds()))
 	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+		return fmt.Sprintf("%dm", int(d.Minutes()))
 	case d < 48*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
+		return fmt.Sprintf("%dh", int(d.Hours()))
 	default:
-		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
 	}
 }
 

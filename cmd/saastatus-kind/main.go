@@ -39,7 +39,7 @@ func main() {
 		}
 		args, urls = append(args, arg), append(urls, url)
 	}
-	kinds, errs := source.NewChecker(&http.Client{}, *timeout).DetectAll(context.Background(), urls)
+	kinds, errs := source.NewChecker(&http.Client{}, *timeout, 0).DetectAll(context.Background(), urls)
 	for i, err := range errs {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "saastatus-kind: %s: %v\n", args[i], err)

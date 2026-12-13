@@ -87,7 +87,8 @@ type statusioStatus struct {
 		} `json:"status"`
 		Incidents   []statusioEvent `json:"incidents"`
 		Maintenance struct {
-			Active []statusioEvent `json:"active"`
+			Active   []statusioEvent `json:"active"`
+			Upcoming []statusioEvent `json:"upcoming"`
 		} `json:"maintenance"`
 	} `json:"result"`
 }
@@ -107,11 +108,24 @@ type statusioEvent struct {
 	Name          string `json:"name"`
 	CurrentActive *bool  `json:"current_active"`
 	DatetimeOpen  string `json:"datetime_open"`
-	Messages      []struct {
+	// PlannedStart and PlannedEnd are a maintenance's window.
+	PlannedStart string `json:"datetime_planned_start"`
+	PlannedEnd   string `json:"datetime_planned_end"`
+	// Messages are oldest first.
+	Messages []struct {
 		State    int    `json:"state"`
 		Status   int    `json:"status"`
 		Datetime string `json:"datetime"`
+		Details  string `json:"details"`
 	} `json:"messages"`
+}
+
+// update is the newest update's text.
+func (e statusioEvent) update() string {
+	if n := len(e.Messages); n > 0 {
+		return strings.TrimSpace(e.Messages[n-1].Details)
+	}
+	return ""
 }
 
 // latest returns the newest update's state, status and time (falling back to when it opened).
@@ -167,18 +181,30 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 			Impact:    string(statusioIndicators[status]),
 			URL:       baseURL + "/pages/incident/" + page.ID + "/" + i.ID,
 			UpdatedAt: parseTime(at),
+			StartedAt: parseTime(i.DatetimeOpen),
+			Update:    i.update(),
 		})
 	}
-	for _, m := range r.Maintenance.Active {
+	maintenance := func(m statusioEvent, status string) Incident {
 		_, _, at := m.latest()
-		incidents = append(incidents, Incident{
+		return Incident{
 			ID:        m.ID,
 			Name:      strings.TrimSpace(m.Name),
-			Status:    "in_progress",
+			Status:    status,
 			Impact:    string(Maintenance),
 			URL:       baseURL,
 			UpdatedAt: parseTime(at),
-		})
+			StartedAt: parseTime(m.PlannedStart),
+			EndsAt:    parseTime(m.PlannedEnd),
+			Update:    m.update(),
+		}
+	}
+	for _, m := range r.Maintenance.Active {
+		incidents = append(incidents, maintenance(m, "in_progress"))
+	}
+	var upcoming []Incident
+	for _, m := range r.Maintenance.Upcoming {
+		upcoming = append(upcoming, maintenance(m, "scheduled"))
 	}
 
 	indicator, ok := statusioIndicators[r.StatusOverall.StatusCode]
@@ -193,6 +219,7 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 		Description: r.StatusOverall.Status,
 		Components:  components,
 		Incidents:   incidents,
+		Upcoming:    upcoming,
 	}, nil
 }
 

@@ -108,6 +108,9 @@ func groupOf(st source.Status, starred, acked bool) group {
 	case source.Maintenance:
 		return groupInfo
 	case source.None:
+		if len(st.Upcoming) > 0 {
+			return groupInfo
+		}
 		return groupOperational
 	}
 	if st.Error != "" {

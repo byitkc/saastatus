@@ -27,7 +27,7 @@ const awsEvents = `[
 		"lambda-us-east-1": {"service_name": "AWS Lambda", "current": "3"},
 		"ec2-us-east-1": {"service_name": "Amazon EC2", "current": "2"},
 		"s3-us-east-1": {"service_name": "Amazon S3", "current": "0"}},
-	 "event_log": [{"timestamp": 1772369485}, {"timestamp": 1772370000}]},
+	 "event_log": [{"timestamp": 1772370000, "message": " Errors are recovering. "}, {"timestamp": 1772369485, "message": "Investigating."}]},
 	{"arn": "arn:aws:health:me-central-1::event/MULTIPLE_SERVICES/X/2", "date": "1772369000", "region_name": "UAE",
 	 "status": "3", "service_name": "Multiple services", "summary": "Region Availability",
 	 "impacted_services": {"rds-me-central-1": {"service_name": "Amazon RDS", "current": "3"}}},
@@ -57,16 +57,18 @@ func TestParseAWS(t *testing.T) {
 	want := []Incident{
 		{
 			ID: "arn:aws:health:us-east-1::event/EC2/X/1", Name: "N. Virginia: Increased API Error Rates", Status: "degraded",
-			Impact: "major", URL: base, UpdatedAt: time.Unix(1772370000, 0),
-			Components: []string{"us-east-1 / Amazon EC2", "us-east-1 / AWS Lambda"},
+			Impact: "major", URL: base, UpdatedAt: time.Unix(1772370000, 0), StartedAt: time.Unix(1772369485, 0),
+			Update: "Errors are recovering.", Components: []string{"us-east-1 / Amazon EC2", "us-east-1 / AWS Lambda"},
 		},
 		{
 			ID: "arn:aws:health:me-central-1::event/MULTIPLE_SERVICES/X/2", Name: "UAE: Region Availability", Status: "disrupted",
-			Impact: "critical", URL: base, UpdatedAt: time.Unix(1772369000, 0), Components: []string{"me-central-1 / Amazon RDS"},
+			Impact: "critical", URL: base, UpdatedAt: time.Unix(1772369000, 0), StartedAt: time.Unix(1772369000, 0),
+			Components: []string{"me-central-1 / Amazon RDS"},
 		},
 		{
 			ID: "arn:aws:health:global::event/IAM/X/3", Name: "Global: Delayed propagation", Status: "informational",
-			Impact: "minor", URL: base, UpdatedAt: time.Unix(1772369000, 0), Components: []string{"global / AWS IAM"},
+			Impact: "minor", URL: base, UpdatedAt: time.Unix(1772369000, 0), StartedAt: time.Unix(1772369000, 0),
+			Components: []string{"global / AWS IAM"},
 		},
 	}
 	if !reflect.DeepEqual(r.Incidents, want) {
@@ -100,7 +102,7 @@ func TestAWSCheckAndDetect(t *testing.T) {
 		w.Write(utf16BE(awsEvents))
 	}))
 	defer srv.Close()
-	c := NewChecker(srv.Client(), time.Second)
+	c := NewChecker(srv.Client(), time.Second, 0)
 	if kind, err := c.Detect(context.Background(), srv.URL+"/health/status"); kind != "aws" || err != nil {
 		t.Errorf("detect: %q, %v", kind, err)
 	}

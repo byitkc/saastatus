@@ -33,7 +33,7 @@ func TestParseRailwayIncidentsAndMaintenance(t *testing.T) {
 		"maintenances": [
 			{"slug": "m1", "title": "Postgres upgrade", "status": "IN_PROGRESS", "scheduledStart": "2026-12-07T01:00:00Z",
 			 "components": [{"component": {"name": "US East (Virginia, USA)", "groupName": "Builds & Deployments"}}], "updates": []},
-			{"slug": "m2", "title": "Next week", "status": "SCHEDULED", "components": [], "updates": []}
+			{"slug": "m2", "title": "Next week", "status": "SCHEDULED", "scheduledStart": "2026-12-14T01:00:00Z", "components": [], "updates": []}
 		]
 	}`), base)
 	if err != nil {
@@ -55,16 +55,25 @@ func TestParseRailwayIncidentsAndMaintenance(t *testing.T) {
 		{
 			ID: "incident/AB12", Name: "Elevated build failures", Status: "identified", Impact: "major", URL: base + "/incident/AB12",
 			UpdatedAt:  mustTime(t, "2026-12-06T22:04:52.522319+00:00"),
+			StartedAt:  mustTime(t, "2026-12-06T21:58:24.247691+00:00"),
 			Components: []string{"Builds & Deployments / US East (Virginia, USA)", "Builds & Deployments / EU West (Amsterdam, Netherlands)"},
 		},
 		{ID: "incident/CD34", Name: "Looking into reports", Status: "triage", Impact: "minor", URL: base + "/incident/CD34"},
 		{
 			ID: "maintenance/m1", Name: "Postgres upgrade", Status: "in_progress", Impact: "maintenance", URL: base + "/maintenance/m1",
-			UpdatedAt: mustTime(t, "2026-12-07T01:00:00Z"), Components: []string{"Builds & Deployments / US East (Virginia, USA)"},
+			UpdatedAt: mustTime(t, "2026-12-07T01:00:00Z"), StartedAt: mustTime(t, "2026-12-07T01:00:00Z"),
+			Components: []string{"Builds & Deployments / US East (Virginia, USA)"},
 		},
 	}
 	if !reflect.DeepEqual(r.Incidents, want) {
 		t.Errorf("incidents:\n got %+v\nwant %+v", r.Incidents, want)
+	}
+	wantUpcoming := []Incident{{
+		ID: "maintenance/m2", Name: "Next week", Status: "scheduled", Impact: "maintenance", URL: base + "/maintenance/m2",
+		StartedAt: mustTime(t, "2026-12-14T01:00:00Z"),
+	}}
+	if !reflect.DeepEqual(r.Upcoming, wantUpcoming) {
+		t.Errorf("upcoming:\n got %+v\nwant %+v", r.Upcoming, wantUpcoming)
 	}
 }
 

@@ -128,6 +128,8 @@ type savedStatus struct {
 	Filter      string        `json:"filter,omitempty"`
 	Report      source.Report `json:"report"`
 	Error       string        `json:"error,omitempty"`
+	Failures    int           `json:"failures,omitempty"`
+	ReadAt      time.Time     `json:"read_at,omitzero"`
 }
 
 // LoadSnapshot reads the statuses saved in dir; none are saved yet when the file doesn't exist.
@@ -164,7 +166,7 @@ func (s *Snapshot) Restore(entries []source.Entry) (statuses []source.Status, co
 			complete = false
 			continue
 		}
-		statuses[i] = source.Status{Entry: e, Report: saved.Report, Error: saved.Error}
+		statuses[i] = source.Status{Entry: e, Report: saved.Report, Error: saved.Error, Failures: saved.Failures, ReadAt: saved.ReadAt}
 	}
 	return statuses, complete
 }
@@ -177,7 +179,10 @@ func (s *Snapshot) Save(at time.Time, statuses []source.Status) error {
 	s.statuses = make(map[string]savedStatus, len(statuses))
 	f := snapshotFile{CheckedAt: at, Statuses: make([]savedStatus, len(statuses))}
 	for i, st := range statuses {
-		saved := savedStatus{ID: st.ID, DisplayName: st.DisplayName, Filter: st.Filter.String(), Report: st.Report, Error: st.Error}
+		saved := savedStatus{
+			ID: st.ID, DisplayName: st.DisplayName, Filter: st.Filter.String(),
+			Report: st.Report, Error: st.Error, Failures: st.Failures, ReadAt: st.ReadAt,
+		}
 		f.Statuses[i] = saved
 		s.statuses[st.ID] = saved
 	}

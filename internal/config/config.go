@@ -25,6 +25,9 @@ var Default []byte
 
 const (
 	defaultInterval = 5 * time.Minute
+	// DefaultLookahead is how far ahead upcoming maintenance shows when the config doesn't set
+	// maintenance_lookahead.
+	DefaultLookahead = 24 * time.Hour
 	// DefaultTimeout bounds each page's check when the config doesn't set timeout.
 	DefaultTimeout = 15 * time.Second
 )
@@ -44,8 +47,10 @@ type Config struct {
 	// Interval is how often every page is checked until +/- in the TUI saves another.
 	Interval time.Duration
 	// Timeout bounds each page's check.
-	Timeout       time.Duration
-	Notifications Notifications
+	Timeout time.Duration
+	// MaintenanceLookahead is how far ahead upcoming maintenance is shown; 0 shows none.
+	MaintenanceLookahead time.Duration
+	Notifications        Notifications
 	// Sources are the pages to watch, without duplicates, in file order.
 	Sources []source.Entry
 	// UnknownKinds are the sources' kinds without an adapter, once each, in file order. Their
@@ -65,9 +70,10 @@ type Notifications struct {
 }
 
 type file struct {
-	Interval      *time.Duration `yaml:"interval"`
-	Timeout       *time.Duration `yaml:"timeout"`
-	Notifications struct {
+	Interval             *time.Duration `yaml:"interval"`
+	Timeout              *time.Duration `yaml:"timeout"`
+	MaintenanceLookahead *time.Duration `yaml:"maintenance_lookahead"`
+	Notifications        struct {
 		Desktop       *bool  `yaml:"desktop"`
 		Sound         *bool  `yaml:"sound"`
 		AlertSound    string `yaml:"alert_sound"`
@@ -122,8 +128,9 @@ func Parse(data []byte) (Config, error) {
 	}
 
 	cfg := Config{
-		Interval: defaultInterval,
-		Timeout:  DefaultTimeout,
+		Interval:             defaultInterval,
+		Timeout:              DefaultTimeout,
+		MaintenanceLookahead: DefaultLookahead,
 		Notifications: Notifications{
 			Desktop:       true,
 			Sound:         true,
@@ -142,6 +149,12 @@ func Parse(data []byte) (Config, error) {
 			return Config{}, fmt.Errorf("timeout must be positive, got %s", *f.Timeout)
 		}
 		cfg.Timeout = *f.Timeout
+	}
+	if f.MaintenanceLookahead != nil {
+		if *f.MaintenanceLookahead < 0 {
+			return Config{}, fmt.Errorf("maintenance_lookahead must not be negative, got %s", *f.MaintenanceLookahead)
+		}
+		cfg.MaintenanceLookahead = *f.MaintenanceLookahead
 	}
 	if f.Notifications.Desktop != nil {
 		cfg.Notifications.Desktop = *f.Notifications.Desktop

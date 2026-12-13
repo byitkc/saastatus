@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/byitkc/saastatus/internal/source"
@@ -46,7 +47,10 @@ func PrintReport(w io.Writer, statuses []source.Status, marks Marks, dark bool) 
 func printStatus(b *strings.Builder, s styles, st source.Status, marks Marks, nameW int) {
 	tone := lipgloss.NewStyle().Foreground(s.tone(st)).Bold(true)
 	detail := st.Description
-	if st.Error != "" {
+	switch {
+	case st.Stale():
+		detail += " " + lipgloss.NewStyle().Foreground(s.major).Render(staleMark+" stale: "+st.Error)
+	case st.Error != "":
 		detail = lipgloss.NewStyle().Foreground(s.critical).Render(st.Error)
 	}
 	fmt.Fprintf(b, "%s %s %s %s\n",
@@ -79,6 +83,10 @@ func printStatus(b *strings.Builder, s styles, st source.Status, marks Marks, na
 			more = fmt.Sprintf(" +%d more", n-5)
 		}
 		fmt.Fprintf(b, "    %s\n", s.mutedTxt.Render("Affected: "+strings.Join(names, ", ")+more))
+	}
+	for _, u := range st.Upcoming {
+		fmt.Fprintf(b, "    %s %s\n", lipgloss.NewStyle().Foreground(s.maintenance).Render("◆"),
+			s.mutedTxt.Render("Upcoming: "+u.Name+" ("+upcomingWhen(u, time.Now())+")"))
 	}
 	if st.Hidden > 0 {
 		fmt.Fprintf(b, "    %s\n", s.mutedTxt.Render(fmt.Sprintf("Hidden by components filter: %d", st.Hidden)))

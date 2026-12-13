@@ -35,12 +35,21 @@ type summary struct {
 }
 
 type summaryIncident struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Impact     string `json:"impact"`
-	Shortlink  string `json:"shortlink"`
-	UpdatedAt  string `json:"updated_at"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Impact    string `json:"impact"`
+	Shortlink string `json:"shortlink"`
+	UpdatedAt string `json:"updated_at"`
+	CreatedAt string `json:"created_at"`
+	StartedAt string `json:"started_at"`
+	// ScheduledFor and ScheduledUntil are a maintenance's window.
+	ScheduledFor   string `json:"scheduled_for"`
+	ScheduledUntil string `json:"scheduled_until"`
+	// IncidentUpdates are newest first.
+	IncidentUpdates []struct {
+		Body string `json:"body"`
+	} `json:"incident_updates"`
 	Components []struct {
 		Name    string `json:"name"`
 		GroupID string `json:"group_id"`
@@ -104,8 +113,7 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 		components = append(components, Component{Name: qualified(c.Name, c.GroupID), Status: c.Status})
 	}
 
-	var incidents []Incident
-	add := func(i summaryIncident) {
+	incident := func(i summaryIncident) Incident {
 		link := i.Shortlink
 		if link == "" {
 			link = pageURL
@@ -114,22 +122,39 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 		for _, c := range i.Components {
 			affected = append(affected, qualified(c.Name, c.GroupID))
 		}
-		incidents = append(incidents, Incident{
+		started := parseTime(i.StartedAt)
+		if started.IsZero() {
+			started = parseTime(i.CreatedAt)
+		}
+		update := ""
+		if len(i.IncidentUpdates) > 0 {
+			update = strings.TrimSpace(i.IncidentUpdates[0].Body)
+		}
+		return Incident{
 			ID:         i.ID,
 			Name:       i.Name,
 			Status:     i.Status,
 			Impact:     i.Impact,
 			URL:        link,
 			UpdatedAt:  parseTime(i.UpdatedAt),
+			StartedAt:  started,
+			Update:     update,
 			Components: affected,
-		})
+		}
 	}
+	var incidents, upcoming []Incident
 	for _, i := range doc.Incidents {
-		add(i)
+		incidents = append(incidents, incident(i))
 	}
 	for _, m := range doc.ScheduledMaintenances {
-		if m.Status == "in_progress" {
-			add(m)
+		u := incident(m)
+		u.EndsAt = parseTime(m.ScheduledUntil)
+		switch m.Status {
+		case "in_progress":
+			incidents = append(incidents, u)
+		case "scheduled":
+			u.StartedAt = parseTime(m.ScheduledFor)
+			upcoming = append(upcoming, u)
 		}
 	}
 
@@ -147,5 +172,6 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 		Description: doc.Status.Description,
 		Components:  components,
 		Incidents:   incidents,
+		Upcoming:    upcoming,
 	}, nil
 }
