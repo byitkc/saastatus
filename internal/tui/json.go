@@ -53,6 +53,7 @@ type jsonIncident struct {
 	Status     string     `json:"status"`
 	Impact     string     `json:"impact"`
 	URL        string     `json:"url"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
 	UpdatedAt  *time.Time `json:"updated_at,omitempty"`
 	Components []string   `json:"components"`
 	// Acknowledged is true while an acknowledgement made with the a key still holds.
@@ -102,6 +103,9 @@ func WriteJSON(w io.Writer, checkedAt time.Time, statuses []source.Status, marks
 			}
 			if ji.Components == nil {
 				ji.Components = []string{}
+			}
+			if !inc.StartedAt.IsZero() {
+				ji.StartedAt = &inc.StartedAt
 			}
 			if !inc.UpdatedAt.IsZero() {
 				ji.UpdatedAt = &inc.UpdatedAt

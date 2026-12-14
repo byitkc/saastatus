@@ -55,9 +55,10 @@ func cardFor(raw string) (msCard, error) {
 }
 
 type msPost struct {
-	Status          string `json:"Status"`
-	Title           string `json:"Title"`
-	LastUpdatedTime string `json:"LastUpdatedTime"`
+	Status           string `json:"Status"`
+	Title            string `json:"Title"`
+	AuthoredDateTime string `json:"AuthoredDateTime"`
+	LastUpdatedTime  string `json:"LastUpdatedTime"`
 }
 
 // parsePost reads one `/api/posts/<card>` body; Microsoft reporting its status as Unknown is an
@@ -93,6 +94,7 @@ func parsePost(body []byte, card msCard) (Report, error) {
 			Status:    status,
 			Impact:    string(indicator),
 			URL:       card.PageURL,
+			StartedAt: parseTime(post.AuthoredDateTime),
 			UpdatedAt: parseTime(post.LastUpdatedTime),
 		}}
 	}

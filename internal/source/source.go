@@ -79,6 +79,9 @@ type Incident struct {
 	Status string
 	Impact string
 	URL    string
+	// StartedAt is when the incident began, or a maintenance's scheduled start; zero when the
+	// page doesn't say.
+	StartedAt time.Time
 	// UpdatedAt is zero when the page doesn't say.
 	UpdatedAt time.Time
 	// Components names the components it affects, as Report.Components names them; empty when
@@ -304,4 +307,14 @@ func parseTime(s string) time.Time {
 		return time.Time{}
 	}
 	return t
+}
+
+// firstTime is the first of values that parses as RFC 3339; zero when none does.
+func firstTime(values ...string) time.Time {
+	for _, v := range values {
+		if t := parseTime(v); !t.IsZero() {
+			return t
+		}
+	}
+	return time.Time{}
 }

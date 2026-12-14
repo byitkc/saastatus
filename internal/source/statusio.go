@@ -107,7 +107,9 @@ type statusioEvent struct {
 	Name          string `json:"name"`
 	CurrentActive *bool  `json:"current_active"`
 	DatetimeOpen  string `json:"datetime_open"`
-	Messages      []struct {
+	// DatetimePlannedStart is a maintenance's scheduled start.
+	DatetimePlannedStart string `json:"datetime_planned_start"`
+	Messages             []struct {
 		State    int    `json:"state"`
 		Status   int    `json:"status"`
 		Datetime string `json:"datetime"`
@@ -166,6 +168,7 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 			Status:    statusioStates[state],
 			Impact:    string(statusioIndicators[status]),
 			URL:       baseURL + "/pages/incident/" + page.ID + "/" + i.ID,
+			StartedAt: parseTime(i.DatetimeOpen),
 			UpdatedAt: parseTime(at),
 		})
 	}
@@ -177,6 +180,7 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 			Status:    "in_progress",
 			Impact:    string(Maintenance),
 			URL:       baseURL,
+			StartedAt: firstTime(m.DatetimePlannedStart, m.DatetimeOpen),
 			UpdatedAt: parseTime(at),
 		})
 	}

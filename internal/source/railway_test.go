@@ -54,13 +54,15 @@ func TestParseRailwayIncidentsAndMaintenance(t *testing.T) {
 	want := []Incident{
 		{
 			ID: "incident/AB12", Name: "Elevated build failures", Status: "identified", Impact: "major", URL: base + "/incident/AB12",
+			StartedAt:  mustTime(t, "2026-12-06T21:58:24.247691+00:00"),
 			UpdatedAt:  mustTime(t, "2026-12-06T22:04:52.522319+00:00"),
 			Components: []string{"Builds & Deployments / US East (Virginia, USA)", "Builds & Deployments / EU West (Amsterdam, Netherlands)"},
 		},
 		{ID: "incident/CD34", Name: "Looking into reports", Status: "triage", Impact: "minor", URL: base + "/incident/CD34"},
 		{
 			ID: "maintenance/m1", Name: "Postgres upgrade", Status: "in_progress", Impact: "maintenance", URL: base + "/maintenance/m1",
-			UpdatedAt: mustTime(t, "2026-12-07T01:00:00Z"), Components: []string{"Builds & Deployments / US East (Virginia, USA)"},
+			StartedAt: mustTime(t, "2026-12-07T01:00:00Z"), UpdatedAt: mustTime(t, "2026-12-07T01:00:00Z"),
+			Components: []string{"Builds & Deployments / US East (Virginia, USA)"},
 		},
 	}
 	if !reflect.DeepEqual(r.Incidents, want) {

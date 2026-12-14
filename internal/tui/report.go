@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/byitkc/saastatus/internal/source"
@@ -12,7 +13,7 @@ import (
 // PrintReport writes statuses as a coloured plain-text report for --once, in the TUI's sections:
 // starred first, then by status and acknowledgement, with the operational section folded onto
 // one line. Hidden incidents are left out and counted; acknowledged ones are marked.
-func PrintReport(w io.Writer, statuses []source.Status, marks Marks, dark bool) error {
+func PrintReport(w io.Writer, now time.Time, statuses []source.Status, marks Marks, dark bool) error {
 	s := newStyles(dark)
 	statuses = order(statuses, marks.group)
 	nameW := 0
@@ -36,14 +37,14 @@ func PrintReport(w io.Writer, statuses []source.Status, marks Marks, dark bool) 
 			continue
 		}
 		for _, st := range statuses[sec.start:sec.end] {
-			printStatus(&b, s, st, marks, nameW)
+			printStatus(&b, s, st, marks, nameW, now)
 		}
 	}
 	_, err := lipgloss.Fprint(w, b.String())
 	return err
 }
 
-func printStatus(b *strings.Builder, s styles, st source.Status, marks Marks, nameW int) {
+func printStatus(b *strings.Builder, s styles, st source.Status, marks Marks, nameW int, now time.Time) {
 	tone := lipgloss.NewStyle().Foreground(s.tone(st)).Bold(true)
 	detail := st.Description
 	if st.Error != "" {
@@ -60,11 +61,15 @@ func printStatus(b *strings.Builder, s styles, st source.Status, marks Marks, na
 			hiddenN++
 			continue
 		}
+		when := ""
+		if !inc.StartedAt.IsZero() {
+			when = " · " + started(now, inc.StartedAt)
+		}
 		if marks.acked(st, inc) {
-			fmt.Fprintf(b, "    %s %s\n", lipgloss.NewStyle().Foreground(s.ok).Render("✓"), s.mutedTxt.Render(inc.Name+" (acknowledged)"))
+			fmt.Fprintf(b, "    %s %s\n", lipgloss.NewStyle().Foreground(s.ok).Render("✓"), s.mutedTxt.Render(inc.Name+" (acknowledged)"+when))
 			continue
 		}
-		fmt.Fprintf(b, "    %s %s\n", s.key.Render("›"), lipgloss.NewStyle().Foreground(s.cyan).Render(inc.Name))
+		fmt.Fprintf(b, "    %s %s%s\n", s.key.Render("›"), lipgloss.NewStyle().Foreground(s.cyan).Render(inc.Name), s.mutedTxt.Render(when))
 	}
 	if hiddenN > 0 {
 		fmt.Fprintf(b, "    %s\n", s.mutedTxt.Render(fmt.Sprintf("%d hidden incident%s", hiddenN, plural(hiddenN))))

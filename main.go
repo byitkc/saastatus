@@ -106,7 +106,7 @@ func run() error {
 		if *asJSON {
 			err = tui.WriteJSON(os.Stdout, at, statuses, marks)
 		} else {
-			err = tui.PrintReport(os.Stdout, statuses, marks, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
+			err = tui.PrintReport(os.Stdout, at, statuses, marks, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
 		}
 		if err != nil {
 			return err
