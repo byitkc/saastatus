@@ -90,7 +90,7 @@ func TestSnapshotPersist(t *testing.T) {
 	}
 	updated := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 	statuses := []source.Status{
-		{Entry: a, Report: source.Report{Name: "A", Indicator: source.Major, Incidents: []source.Incident{{ID: "1", UpdatedAt: updated, Components: []string{"Europe / API"}}}}},
+		{Entry: a, Report: source.Report{Name: "A", Indicator: source.Major, Incidents: []source.Incident{{ID: "1", StartedAt: updated.Add(-time.Hour), UpdatedAt: updated, Components: []string{"Europe / API"}}}}},
 		{Entry: b, Report: source.Report{Name: "B", Indicator: source.Unknown}, Error: "HTTP 500"},
 	}
 	at := time.Date(2026, 12, 12, 9, 30, 0, 0, time.UTC)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Atlassian Statuspage: `<base>/api/v2/summary.json`.
@@ -35,13 +36,16 @@ type summary struct {
 }
 
 type summaryIncident struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Impact     string `json:"impact"`
-	Shortlink  string `json:"shortlink"`
-	UpdatedAt  string `json:"updated_at"`
-	Components []struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Status       string `json:"status"`
+	Impact       string `json:"impact"`
+	Shortlink    string `json:"shortlink"`
+	CreatedAt    string `json:"created_at"`
+	StartedAt    string `json:"started_at"`
+	ScheduledFor string `json:"scheduled_for"`
+	UpdatedAt    string `json:"updated_at"`
+	Components   []struct {
 		Name    string `json:"name"`
 		GroupID string `json:"group_id"`
 	} `json:"components"`
@@ -105,7 +109,7 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 	}
 
 	var incidents []Incident
-	add := func(i summaryIncident) {
+	add := func(i summaryIncident, started time.Time) {
 		link := i.Shortlink
 		if link == "" {
 			link = pageURL
@@ -120,16 +124,18 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 			Status:     i.Status,
 			Impact:     i.Impact,
 			URL:        link,
+			StartedAt:  started,
 			UpdatedAt:  parseTime(i.UpdatedAt),
 			Components: affected,
 		})
 	}
 	for _, i := range doc.Incidents {
-		add(i)
+		add(i, firstTime(i.StartedAt, i.CreatedAt))
 	}
 	for _, m := range doc.ScheduledMaintenances {
 		if m.Status == "in_progress" {
-			add(m)
+			// Pages disagree on a maintenance's started_at; scheduled_for is its start on all.
+			add(m, firstTime(m.ScheduledFor, m.StartedAt, m.CreatedAt))
 		}
 	}
 

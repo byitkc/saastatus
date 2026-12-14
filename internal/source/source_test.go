@@ -95,6 +95,33 @@ func statusioHTML(title string) string {
 	</script></body></html>`
 }
 
+// TestParseSummaryStartTimes reads incidents' started_at, else created_at, and maintenances'
+// scheduled_for, else started_at.
+func TestParseSummaryStartTimes(t *testing.T) {
+	r, err := parseSummary([]byte(`{"status": {"indicator": "minor"},
+		"incidents": [
+			{"id": "a", "started_at": "2026-12-10T09:00:00Z", "created_at": "2026-12-10T09:05:00Z"},
+			{"id": "b", "started_at": null, "created_at": "2026-12-10T09:05:00Z"}],
+		"scheduled_maintenances": [
+			{"id": "m", "status": "in_progress", "scheduled_for": "2026-12-10T06:00:00Z", "started_at": "2026-12-10T05:00:00Z"},
+			{"id": "n", "status": "in_progress", "scheduled_for": null, "started_at": "2026-12-10T05:00:00Z"}]
+	}`), "https://x.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []time.Time
+	for _, i := range r.Incidents {
+		got = append(got, i.StartedAt)
+	}
+	want := []time.Time{
+		mustTime(t, "2026-12-10T09:00:00Z"), mustTime(t, "2026-12-10T09:05:00Z"),
+		mustTime(t, "2026-12-10T06:00:00Z"), mustTime(t, "2026-12-10T05:00:00Z"),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("started = %v, want %v", got, want)
+	}
+}
+
 func TestPageFromHTML(t *testing.T) {
 	p, err := pageFromHTML(statusioHTML(" Product &amp; Services Status "), "https://status.example.test")
 	if err != nil || p != (statusioPage{ID: statusioID, Name: "Product & Services Status"}) {
@@ -130,7 +157,8 @@ func TestParseStatusio(t *testing.T) {
 				{"state": 400, "status": 100, "datetime": "2026-03-03T08:54:00Z"}]}
 		],
 		"maintenance": {
-			"active": [{"_id": "m1", "name": "Database upgrade", "messages": []}],
+			"active": [{"_id": "m1", "name": "Database upgrade", "messages": [],
+			 "datetime_planned_start": "2026-12-10T06:00:00Z", "datetime_open": "2026-12-09T18:00:00Z"}],
 			"upcoming": [{"_id": "m2", "name": "Later", "messages": []}]
 		}
 	}}`), base, statusioPage{ID: statusioID, Name: "Example Status"})
@@ -147,9 +175,13 @@ func TestParseStatusio(t *testing.T) {
 	wantIncidents := []Incident{
 		{
 			ID: "abc", Name: "Automate availability", Status: "identified", Impact: "critical",
-			URL: base + "/pages/incident/" + statusioID + "/abc", UpdatedAt: mustTime(t, "2026-12-10T12:00:00Z"),
+			URL:       base + "/pages/incident/" + statusioID + "/abc",
+			StartedAt: mustTime(t, "2026-12-10T10:00:00Z"), UpdatedAt: mustTime(t, "2026-12-10T12:00:00Z"),
 		},
-		{ID: "m1", Name: "Database upgrade", Status: "in_progress", Impact: "maintenance", URL: base},
+		{
+			ID: "m1", Name: "Database upgrade", Status: "in_progress", Impact: "maintenance", URL: base,
+			StartedAt: mustTime(t, "2026-12-10T06:00:00Z"), UpdatedAt: mustTime(t, "2026-12-09T18:00:00Z"),
+		},
 	}
 	if !reflect.DeepEqual(r.Incidents, wantIncidents) {
 		t.Errorf("incidents = %+v", r.Incidents)
@@ -215,10 +247,12 @@ func TestParsePost(t *testing.T) {
 	}
 	r, err = parsePost([]byte(`{"Status": "Service degradation",
 		"Title": " Users may be unable to access Exchange Online ",
+		"AuthoredDateTime": "2026-12-10T16:05:00+00:00",
 		"LastUpdatedTime": "2026-12-10T17:22:00.828136+00:00"}`), m365)
 	want := []Incident{{
 		ID: "Users may be unable to access Exchange Online", Name: "Users may be unable to access Exchange Online", Status: "Service degradation",
-		Impact: "major", URL: "https://status.cloud.microsoft", UpdatedAt: mustTime(t, "2026-12-10T17:22:00.828136+00:00"),
+		Impact: "major", URL: "https://status.cloud.microsoft", StartedAt: mustTime(t, "2026-12-10T16:05:00+00:00"),
+		UpdatedAt: mustTime(t, "2026-12-10T17:22:00.828136+00:00"),
 	}}
 	if err != nil || r.Indicator != Major || !reflect.DeepEqual(r.Incidents, want) {
 		t.Errorf("degraded: %+v, %v", r, err)
