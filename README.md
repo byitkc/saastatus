@@ -131,7 +131,7 @@ An acknowledgement lasts until the vendor updates the incident (a new update tim
 ```yaml
 interval: 5m      # how often every page is checked, 1m to 10m, until +/- in the TUI saves another
 timeout: 15s      # per-page check timeout
-maintenance_lookahead: 24h  # how far ahead scheduled maintenance is listed; 0 lists none
+maintenance_lookahead: 72h  # how far ahead scheduled maintenance is listed; 0 lists none
 
 notifications:
   desktop: true   # desktop notification on each status change

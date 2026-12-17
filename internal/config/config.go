@@ -27,7 +27,7 @@ const (
 	defaultInterval = 5 * time.Minute
 	// DefaultLookahead is how far ahead upcoming maintenance shows when the config doesn't set
 	// maintenance_lookahead.
-	DefaultLookahead = 24 * time.Hour
+	DefaultLookahead = 72 * time.Hour
 	// DefaultTimeout bounds each page's check when the config doesn't set timeout.
 	DefaultTimeout = 15 * time.Second
 )

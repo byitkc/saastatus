@@ -71,7 +71,7 @@ Stable, snake_case, one object on stdout:
         "components": ["Actions"],
         "acknowledged": false // acknowledged in the TUI and unchanged since; "acknowledged" section = all are
       }],
-      "upcoming": [{          // maintenance starting within maintenance_lookahead (default 24h)
+      "upcoming": [{          // maintenance starting within maintenance_lookahead (default 72h)
         "id": "…", "name": "…", "url": "…", "starts_at": "…", "ends_at": "…", "components": []
       }],                     // ends_at omitted when the page doesn't give one
       "hidden_incidents": 0,  // incidents the user hid in the TUI (not listed in "incidents")
