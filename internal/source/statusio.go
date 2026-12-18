@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Status.io: the public `https://api.status.io/1.0/status/<page id>`. The configured URL is the
@@ -180,12 +181,12 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 			Status:    statusioStates[state],
 			Impact:    string(statusioIndicators[status]),
 			URL:       baseURL + "/pages/incident/" + page.ID + "/" + i.ID,
-			UpdatedAt: parseTime(at),
 			StartedAt: parseTime(i.DatetimeOpen),
+			UpdatedAt: parseTime(at),
 			Update:    i.update(),
 		})
 	}
-	maintenance := func(m statusioEvent, status string) Incident {
+	maintenance := func(m statusioEvent, status string, started time.Time) Incident {
 		_, _, at := m.latest()
 		return Incident{
 			ID:        m.ID,
@@ -193,18 +194,19 @@ func parseStatus(body []byte, baseURL string, page statusioPage) (Report, error)
 			Status:    status,
 			Impact:    string(Maintenance),
 			URL:       baseURL,
+			StartedAt: started,
 			UpdatedAt: parseTime(at),
-			StartedAt: parseTime(m.PlannedStart),
 			EndsAt:    parseTime(m.PlannedEnd),
 			Update:    m.update(),
 		}
 	}
 	for _, m := range r.Maintenance.Active {
-		incidents = append(incidents, maintenance(m, "in_progress"))
+		incidents = append(incidents, maintenance(m, "in_progress", firstTime(m.PlannedStart, m.DatetimeOpen)))
 	}
 	var upcoming []Incident
 	for _, m := range r.Maintenance.Upcoming {
-		upcoming = append(upcoming, maintenance(m, "scheduled"))
+		// No fallback to datetime_open: that is when it was announced, not when it starts.
+		upcoming = append(upcoming, maintenance(m, "scheduled", parseTime(m.PlannedStart)))
 	}
 
 	indicator, ok := statusioIndicators[r.StatusOverall.StatusCode]

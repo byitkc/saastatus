@@ -57,8 +57,8 @@ type jsonIncident struct {
 	Status     string     `json:"status"`
 	Impact     string     `json:"impact"`
 	URL        string     `json:"url"`
-	UpdatedAt  *time.Time `json:"updated_at,omitempty"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
+	UpdatedAt  *time.Time `json:"updated_at,omitempty"`
 	EndsAt     *time.Time `json:"ends_at,omitempty"`
 	Update     string     `json:"update,omitempty"`
 	Components []string   `json:"components"`
@@ -137,7 +137,7 @@ func WriteJSON(w io.Writer, checkedAt time.Time, statuses []source.Status, marks
 			}
 			page.Incidents = append(page.Incidents, jsonIncident{
 				ID: inc.ID, Name: inc.Name, Status: inc.Status, Impact: inc.Impact, URL: inc.URL,
-				UpdatedAt: optTime(inc.UpdatedAt), StartedAt: optTime(inc.StartedAt), EndsAt: optTime(inc.EndsAt),
+				StartedAt: optTime(inc.StartedAt), UpdatedAt: optTime(inc.UpdatedAt), EndsAt: optTime(inc.EndsAt),
 				Update: inc.Update, Components: nonNil(inc.Components), Acknowledged: marks.acked(st, inc),
 			})
 		}

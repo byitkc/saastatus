@@ -57,17 +57,17 @@ func TestParseAWS(t *testing.T) {
 	want := []Incident{
 		{
 			ID: "arn:aws:health:us-east-1::event/EC2/X/1", Name: "N. Virginia: Increased API Error Rates", Status: "degraded",
-			Impact: "major", URL: base, UpdatedAt: time.Unix(1772370000, 0), StartedAt: time.Unix(1772369485, 0),
+			Impact: "major", URL: base, StartedAt: time.Unix(1772369485, 0), UpdatedAt: time.Unix(1772370000, 0),
 			Update: "Errors are recovering.", Components: []string{"us-east-1 / Amazon EC2", "us-east-1 / AWS Lambda"},
 		},
 		{
 			ID: "arn:aws:health:me-central-1::event/MULTIPLE_SERVICES/X/2", Name: "UAE: Region Availability", Status: "disrupted",
-			Impact: "critical", URL: base, UpdatedAt: time.Unix(1772369000, 0), StartedAt: time.Unix(1772369000, 0),
+			Impact: "critical", URL: base, StartedAt: time.Unix(1772369000, 0), UpdatedAt: time.Unix(1772369000, 0),
 			Components: []string{"me-central-1 / Amazon RDS"},
 		},
 		{
 			ID: "arn:aws:health:global::event/IAM/X/3", Name: "Global: Delayed propagation", Status: "informational",
-			Impact: "minor", URL: base, UpdatedAt: time.Unix(1772369000, 0), StartedAt: time.Unix(1772369000, 0),
+			Impact: "minor", URL: base, StartedAt: time.Unix(1772369000, 0), UpdatedAt: time.Unix(1772369000, 0),
 			Components: []string{"global / AWS IAM"},
 		},
 	}
@@ -83,6 +83,18 @@ func TestParseAWS(t *testing.T) {
 	na := f.Apply(r)
 	if len(na.Incidents) != 2 || na.Hidden != 2 {
 		t.Errorf("filtered: %d incidents, %d hidden", len(na.Incidents), na.Hidden)
+	}
+}
+
+// TestParseAWSStartFromEventLog starts an event without a date at its earliest log entry.
+func TestParseAWSStartFromEventLog(t *testing.T) {
+	r, err := parseAWS([]byte(`[{"arn": "arn:aws:health:us-east-1::event/EC2/X/9", "status": "1",
+		"event_log": [{"timestamp": 1772369600}, {"timestamp": 1772369500}]}]`), "https://health.aws.amazon.com")
+	if err != nil || len(r.Incidents) != 1 {
+		t.Fatalf("got %+v, %v", r, err)
+	}
+	if i := r.Incidents[0]; !i.StartedAt.Equal(time.Unix(1772369500, 0)) || !i.UpdatedAt.Equal(time.Unix(1772369600, 0)) {
+		t.Errorf("started %v, updated %v", i.StartedAt, i.UpdatedAt)
 	}
 }
 

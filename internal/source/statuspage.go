@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Atlassian Statuspage: `<base>/api/v2/summary.json`.
@@ -113,7 +114,7 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 		components = append(components, Component{Name: qualified(c.Name, c.GroupID), Status: c.Status})
 	}
 
-	incident := func(i summaryIncident) Incident {
+	incident := func(i summaryIncident, started time.Time) Incident {
 		link := i.Shortlink
 		if link == "" {
 			link = pageURL
@@ -121,10 +122,6 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 		var affected []string
 		for _, c := range i.Components {
 			affected = append(affected, qualified(c.Name, c.GroupID))
-		}
-		started := parseTime(i.StartedAt)
-		if started.IsZero() {
-			started = parseTime(i.CreatedAt)
 		}
 		update := ""
 		if len(i.IncidentUpdates) > 0 {
@@ -136,25 +133,24 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 			Status:     i.Status,
 			Impact:     i.Impact,
 			URL:        link,
-			UpdatedAt:  parseTime(i.UpdatedAt),
 			StartedAt:  started,
+			UpdatedAt:  parseTime(i.UpdatedAt),
+			EndsAt:     parseTime(i.ScheduledUntil),
 			Update:     update,
 			Components: affected,
 		}
 	}
 	var incidents, upcoming []Incident
 	for _, i := range doc.Incidents {
-		incidents = append(incidents, incident(i))
+		incidents = append(incidents, incident(i, firstTime(i.StartedAt, i.CreatedAt)))
 	}
 	for _, m := range doc.ScheduledMaintenances {
-		u := incident(m)
-		u.EndsAt = parseTime(m.ScheduledUntil)
 		switch m.Status {
 		case "in_progress":
-			incidents = append(incidents, u)
+			// Pages disagree on a maintenance's started_at; scheduled_for is its start on all.
+			incidents = append(incidents, incident(m, firstTime(m.ScheduledFor, m.StartedAt, m.CreatedAt)))
 		case "scheduled":
-			u.StartedAt = parseTime(m.ScheduledFor)
-			upcoming = append(upcoming, u)
+			upcoming = append(upcoming, incident(m, parseTime(m.ScheduledFor)))
 		}
 	}
 

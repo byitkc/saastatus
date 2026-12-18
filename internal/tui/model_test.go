@@ -269,9 +269,17 @@ func TestIntervalKeys(t *testing.T) {
 	}
 }
 
+func TestStarted(t *testing.T) {
+	now := time.Date(2026, 12, 14, 8, 29, 0, 0, time.UTC)
+	if got, want := started(now, now.Add(-17*time.Hour)), "started 2026-12-13 15:29 (17h ago)"; got != want {
+		t.Errorf("started = %q, want %q", got, want)
+	}
+}
+
 func TestWriteJSON(t *testing.T) {
 	crit := st("Crit", source.Critical, "")
-	crit.Incidents = []source.Incident{{ID: "a", Name: "A"}, {ID: "b", Name: "B", UpdatedAt: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}}
+	startedAt := time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC)
+	crit.Incidents = []source.Incident{{ID: "a", Name: "A"}, {ID: "b", Name: "B", StartedAt: startedAt, UpdatedAt: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)}}
 	crit.Components = []source.Component{{Name: "API", Status: "major_outage"}}
 	ops, down, maint := st("Ops", source.None, ""), st("Down", source.Unknown, "HTTP 500"), st("Maint", source.Maintenance, "")
 	stars, hidden := emptySet(t), emptySet(t)
@@ -302,6 +310,7 @@ func TestWriteJSON(t *testing.T) {
 			Components                             []struct{ Name, Status string }
 			Incidents                              []struct {
 				ID           string
+				StartedAt    *time.Time `json:"started_at"`
 				UpdatedAt    *time.Time `json:"updated_at"`
 				Acknowledged bool
 			}
@@ -330,6 +339,9 @@ func TestWriteJSON(t *testing.T) {
 	c := got.Pages[1]
 	if c.HiddenIncidents != 1 || len(c.Incidents) != 1 || c.Incidents[0].ID != "b" || c.Incidents[0].UpdatedAt == nil {
 		t.Errorf("incidents = %+v, hidden %d", c.Incidents, c.HiddenIncidents)
+	}
+	if s := c.Incidents[0].StartedAt; s == nil || !s.Equal(startedAt) {
+		t.Errorf("started_at = %v, want %v", s, startedAt)
 	}
 	if len(c.Components) != 1 || c.Components[0].Status != "major_outage" {
 		t.Errorf("components = %+v", c.Components)

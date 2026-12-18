@@ -129,11 +129,11 @@ func parseAWS(body []byte, baseURL string) (Report, error) {
 		if len(names) == 0 && e.ServiceName != "" {
 			affect(e.ServiceName, ind)
 		}
-		var started, updated int64
+		started := int64(0)
 		if d, err := strconv.ParseInt(e.Date, 10, 64); err == nil {
-			started, updated = d, d
+			started = d
 		}
-		update := ""
+		updated, first, update := started, int64(0), ""
 		for _, l := range e.EventLog {
 			if l.Timestamp >= updated {
 				updated = l.Timestamp
@@ -141,13 +141,12 @@ func parseAWS(body []byte, baseURL string) (Report, error) {
 					update = msg
 				}
 			}
+			if l.Timestamp > 0 && (first == 0 || l.Timestamp < first) {
+				first = l.Timestamp
+			}
 		}
-		var at, startedAt time.Time
-		if updated > 0 {
-			at = time.Unix(updated, 0)
-		}
-		if started > 0 {
-			startedAt = time.Unix(started, 0)
+		if started <= 0 {
+			started = first
 		}
 		name := strings.TrimSpace(e.Summary)
 		if e.RegionName != "" {
@@ -159,8 +158,8 @@ func parseAWS(body []byte, baseURL string) (Report, error) {
 			Status:     awsWords[ind],
 			Impact:     string(ind),
 			URL:        baseURL,
-			UpdatedAt:  at,
-			StartedAt:  startedAt,
+			StartedAt:  unixTime(started),
+			UpdatedAt:  unixTime(updated),
 			Update:     update,
 			Components: names,
 		})
@@ -171,6 +170,14 @@ func parseAWS(body []byte, baseURL string) (Report, error) {
 	}
 	r.Description = awsDescriptions[r.Indicator]
 	return r, nil
+}
+
+// unixTime is sec as a time; zero when sec isn't positive.
+func unixTime(sec int64) time.Time {
+	if sec <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0)
 }
 
 // eventsURL is currentevents on the configured URL's host.

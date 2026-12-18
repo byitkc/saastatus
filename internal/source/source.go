@@ -79,11 +79,11 @@ type Incident struct {
 	Status string
 	Impact string
 	URL    string
+	// StartedAt is when the incident began, or a maintenance's (possibly upcoming) scheduled
+	// start; zero when the page doesn't say.
+	StartedAt time.Time
 	// UpdatedAt is zero when the page doesn't say.
 	UpdatedAt time.Time
-	// StartedAt is when it began or, for an upcoming maintenance, is scheduled to; zero when the
-	// page doesn't say.
-	StartedAt time.Time
 	// EndsAt is when a maintenance is scheduled to end; zero when the page doesn't say.
 	EndsAt time.Time
 	// Update is the text of the vendor's latest update; empty when the page doesn't say.
@@ -398,4 +398,14 @@ func parseTime(s string) time.Time {
 		return time.Time{}
 	}
 	return t
+}
+
+// firstTime is the first of values that parses as RFC 3339; zero when none does.
+func firstTime(values ...string) time.Time {
+	for _, v := range values {
+		if t := parseTime(v); !t.IsZero() {
+			return t
+		}
+	}
+	return time.Time{}
 }

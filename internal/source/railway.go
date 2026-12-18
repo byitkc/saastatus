@@ -133,8 +133,8 @@ func parseRailway(body []byte, baseURL string) (Report, error) {
 			Status:     strings.ToLower(i.Status),
 			Impact:     string(impact),
 			URL:        baseURL + "/incident/" + i.Slug,
-			UpdatedAt:  latestUpdate(i.CreatedAt, i.Updates),
 			StartedAt:  parseTime(i.CreatedAt),
+			UpdatedAt:  latestUpdate(i.CreatedAt, i.Updates),
 			Components: names,
 		})
 	}
@@ -168,8 +168,8 @@ func parseRailway(body []byte, baseURL string) (Report, error) {
 			Status:     "in_progress",
 			Impact:     string(Maintenance),
 			URL:        baseURL + "/maintenance/" + m.Slug,
-			UpdatedAt:  latestUpdate(m.ScheduledStart, m.Updates),
 			StartedAt:  parseTime(m.ScheduledStart),
+			UpdatedAt:  latestUpdate(m.ScheduledStart, m.Updates),
 			Components: names,
 		})
 	}

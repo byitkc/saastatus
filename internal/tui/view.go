@@ -325,7 +325,12 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 			if selected {
 				nameStyle = nameStyle.Bold(true).Background(s.selectedBg)
 			}
-			name := nameStyle.Width(w - 4).Render(inc.Name)
+			// Titles fit one line, except the selected incident's, which wraps in full.
+			title := inc.Name
+			if !selected {
+				title = ansi.Truncate(title, w-4, "…")
+			}
+			name := nameStyle.Width(w - 4).Render(title)
 			add(lipgloss.JoinHorizontal(lipgloss.Top, s.key.Render(num)+" "+arrow+" ", name))
 			var meta []string
 			if isHidden {
@@ -339,9 +344,6 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 					meta = append(meta, part)
 				}
 			}
-			if !inc.StartedAt.IsZero() {
-				meta = append(meta, "started "+ago(m.now.Sub(inc.StartedAt)))
-			}
 			if !inc.UpdatedAt.IsZero() {
 				meta = append(meta, "updated "+ago(m.now.Sub(inc.UpdatedAt)))
 			}
@@ -350,6 +352,9 @@ func (m Model) detailLines(st source.Status, w int) ([]string, [][2]int) {
 			}
 			if len(meta) > 0 {
 				wrap(s.mutedTxt, 4, strings.Join(meta, " · "))
+			}
+			if !inc.StartedAt.IsZero() {
+				wrap(s.mutedTxt, 4, started(m.now, inc.StartedAt))
 			}
 			if inc.Update != "" && !isHidden && !acked {
 				wrap(lipgloss.NewStyle().Foreground(s.text), 4, inc.Update)
@@ -490,6 +495,11 @@ func span(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%dd", int(d.Hours()/24))
 	}
+}
+
+// started words an incident's start in now's time zone: "started 2026-12-13 15:29 (17h ago)".
+func started(now, t time.Time) string {
+	return "started " + t.In(now.Location()).Format("2006-01-02 15:04") + " (" + ago(now.Sub(t)) + ")"
 }
 
 // every words an interval: 5m, 2m30s.
