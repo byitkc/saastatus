@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/byitkc/saastatus/internal/notify"
 	"github.com/byitkc/saastatus/internal/source"
@@ -108,7 +110,7 @@ func (m *Model) changeAcks(set map[string]state.Ack, drop []string) {
 // reconcileAcks forgets the acknowledgements a check ends: of incidents escalated or updated
 // since, which it returns as one event per page, and of incidents the page cleared. A page whose
 // check failed keeps its acknowledgements.
-func (m *Model) reconcileAcks(statuses []source.Status) []notify.Event {
+func (k Marks) reconcileAcks(statuses []source.Status) ([]notify.Event, error) {
 	var drop []string
 	var events []notify.Event
 	var checked []string // incidentKey prefixes of the pages checked
@@ -123,7 +125,7 @@ func (m *Model) reconcileAcks(statuses []source.Status) []notify.Event {
 		for _, inc := range st.Incidents {
 			id := incidentKey(st, inc)
 			present[id] = true
-			ack, ok := m.Acks.Get(id)
+			ack, ok := k.Acks.Get(id)
 			if !ok {
 				continue
 			}
@@ -142,7 +144,7 @@ func (m *Model) reconcileAcks(statuses []source.Status) []notify.Event {
 		}
 		events = append(events, notify.Event{Page: st.ID, Title: title, Body: strings.Join(names, "; ")})
 	}
-	for _, id := range m.Acks.IDs() {
+	for _, id := range k.Acks.IDs() {
 		if present[id] {
 			continue
 		}
@@ -153,8 +155,28 @@ func (m *Model) reconcileAcks(statuses []source.Status) []notify.Event {
 			}
 		}
 	}
-	if err := m.Acks.Change(nil, drop); err != nil {
-		m.warning = oneLine("acknowledgements not saved: " + err.Error())
+	if err := k.Acks.Change(nil, drop); err != nil {
+		return events, fmt.Errorf("acknowledgements not saved: %w", err)
 	}
-	return events
+	return events, nil
+}
+
+// afterCheck records a check's statuses, carried over prev (see source.Carry): it forgets the
+// hidden incidents and acknowledgements the check ends, saves the snapshot, and returns the
+// statuses with the events for lapsed acknowledgements. Failures to save are joined in err; the
+// statuses and events hold regardless.
+func (k Marks) afterCheck(snapshot *state.Snapshot, prev, checked []source.Status, at time.Time) ([]source.Status, []notify.Event, error) {
+	statuses := source.Carry(prev, checked)
+	var errs []error
+	if err := k.pruneHidden(statuses); err != nil {
+		errs = append(errs, fmt.Errorf("hidden incidents not saved: %w", err))
+	}
+	if err := snapshot.Save(at, statuses); err != nil {
+		errs = append(errs, fmt.Errorf("statuses not saved: %w", err))
+	}
+	lapsed, err := k.reconcileAcks(statuses)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	return statuses, lapsed, errors.Join(errs...)
 }

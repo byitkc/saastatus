@@ -4,12 +4,15 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -25,10 +28,14 @@ import (
 var version = "dev"
 
 func main() {
-	if err := run(); err != nil {
+	code, err := run()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "saastatus:", err)
-		os.Exit(1)
+		if code == 0 {
+			code = 1
+		}
 	}
+	os.Exit(code)
 }
 
 // buildVersion is the release version, else the module version `go install …@v1.2.3` records.
@@ -42,29 +49,44 @@ func buildVersion() string {
 	return version
 }
 
-func run() error {
+// run returns the exit status: 0, or with --exit-code the status's Nagios code. An error exits 1,
+// or 3 (unknown) with --exit-code.
+func run() (code int, err error) {
 	defaultPath, err := config.DefaultPath()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	path := flag.String("config", defaultPath, "config file; created with example sources if missing")
 	once := flag.Bool("once", false, "check every page once, print the results and exit")
 	asJSON := flag.Bool("json", false, "print the last saved check as JSON and exit; with --once, check first")
+	watch := flag.Bool("watch", false, "check and notify on the TUI's schedule without a screen, logging each check, until interrupted")
+	exitCode := flag.Bool("exit-code", false, "with --once or --json: exit 0 OK, 1 minor, 2 major or critical, 3 unreachable or unknown")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	defer func() {
+		if err != nil && *exitCode {
+			code = tui.ExitUnknown
+		}
+	}()
 	if *showVersion {
 		fmt.Println("saastatus", buildVersion())
-		return nil
+		return 0, nil
+	}
+	switch {
+	case *watch && (*once || *asJSON):
+		return 0, errors.New("--watch can't be combined with --once or --json")
+	case *exitCode && !*once && !*asJSON:
+		return 0, errors.New("--exit-code needs --once or --json")
 	}
 
 	if isTerminal(os.Stdin) && isTerminal(os.Stderr) {
 		if err := offerKinds(*path); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	cfg, created, err := config.LoadOrCreate(*path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if created {
 		fmt.Fprintln(os.Stderr, "saastatus: wrote a starter config to", *path)
@@ -73,35 +95,43 @@ func run() error {
 		fmt.Fprintf(os.Stderr, "saastatus: warning: %s: unknown source kind %q, its pages show as errors (supported: %s)\n",
 			*path, kind, strings.Join(source.Kinds(), ", "))
 	}
-	checker := source.NewChecker(&http.Client{}, cfg.Timeout)
+	checker := source.NewChecker(&http.Client{}, cfg.Timeout, cfg.MaintenanceLookahead)
 	dir, err := state.Dir()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	stars, err := state.LoadStars(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	hidden, err := state.LoadHidden(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	acks, err := state.LoadAcks(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	marks := tui.Marks{Stars: stars, Hidden: hidden, Acks: acks}
 	settings, err := state.LoadSettings(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	snapshot, err := state.LoadSnapshot(dir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
+	// status is the exit status statuses give, checked at at.
+	status := func(at time.Time, statuses []source.Status) int {
+		if !*exitCode {
+			return 0
+		}
+		return tui.ExitCode(at, statuses)
+	}
 	if *once {
-		statuses := checker.CheckAll(context.Background(), cfg.Sources)
+		prev, _ := snapshot.Restore(cfg.Sources)
+		statuses := source.Carry(prev, checker.CheckAll(context.Background(), cfg.Sources))
 		at := time.Now()
 		if *asJSON {
 			err = tui.WriteJSON(os.Stdout, at, statuses, marks)
@@ -109,23 +139,28 @@ func run() error {
 			err = tui.PrintReport(os.Stdout, at, statuses, marks, lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
 		}
 		if err != nil {
-			return err
+			return 0, err
 		}
-		return snapshot.Save(at, statuses)
+		return status(at, statuses), snapshot.Save(at, statuses)
 	}
 	if *asJSON {
 		statuses, _ := snapshot.Restore(cfg.Sources)
-		return tui.WriteJSON(os.Stdout, snapshot.CheckedAt, statuses, marks)
+		return status(snapshot.CheckedAt, statuses), tui.WriteJSON(os.Stdout, snapshot.CheckedAt, statuses, marks)
 	}
 
 	var notifier *notify.Notifier
 	if cfg.Notifications.Desktop || cfg.Notifications.Sound {
 		if notifier, err = notify.New(cfg.Notifications, dir); err != nil {
-			return err
+			return 0, err
 		}
 	}
+	if *watch {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return 0, tui.Watch(ctx, cfg, checker, notifier, marks, settings, snapshot, os.Stdout)
+	}
 	_, err = tea.NewProgram(tui.New(cfg, checker, notifier, marks, settings, snapshot)).Run()
-	return err
+	return 0, err
 }
 
 func isTerminal(f *os.File) bool {
@@ -157,7 +192,7 @@ func offerKinds(path string) error {
 		return nil
 	}
 
-	kinds, errs := source.NewChecker(&http.Client{}, config.DefaultTimeout).DetectAll(context.Background(), urls)
+	kinds, errs := source.NewChecker(&http.Client{}, config.DefaultTimeout, 0).DetectAll(context.Background(), urls)
 	found := 0
 	for i, err := range errs {
 		if err != nil {

@@ -5,6 +5,8 @@
 interval: 5m
 # How long one page's check may take before it shows as an error.
 timeout: 15s
+# How far ahead scheduled maintenance is listed (Statuspage and Status.io pages); 0 lists none.
+maintenance_lookahead: 72h
 
 # What happens when a page's status changes (degraded, outage, maintenance, recovered).
 notifications:

@@ -36,16 +36,22 @@ type summary struct {
 }
 
 type summaryIncident struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Status       string `json:"status"`
-	Impact       string `json:"impact"`
-	Shortlink    string `json:"shortlink"`
-	CreatedAt    string `json:"created_at"`
-	StartedAt    string `json:"started_at"`
-	ScheduledFor string `json:"scheduled_for"`
-	UpdatedAt    string `json:"updated_at"`
-	Components   []struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Impact    string `json:"impact"`
+	Shortlink string `json:"shortlink"`
+	UpdatedAt string `json:"updated_at"`
+	CreatedAt string `json:"created_at"`
+	StartedAt string `json:"started_at"`
+	// ScheduledFor and ScheduledUntil are a maintenance's window.
+	ScheduledFor   string `json:"scheduled_for"`
+	ScheduledUntil string `json:"scheduled_until"`
+	// IncidentUpdates are newest first.
+	IncidentUpdates []struct {
+		Body string `json:"body"`
+	} `json:"incident_updates"`
+	Components []struct {
 		Name    string `json:"name"`
 		GroupID string `json:"group_id"`
 	} `json:"components"`
@@ -108,8 +114,7 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 		components = append(components, Component{Name: qualified(c.Name, c.GroupID), Status: c.Status})
 	}
 
-	var incidents []Incident
-	add := func(i summaryIncident, started time.Time) {
+	incident := func(i summaryIncident, started time.Time) Incident {
 		link := i.Shortlink
 		if link == "" {
 			link = pageURL
@@ -118,7 +123,11 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 		for _, c := range i.Components {
 			affected = append(affected, qualified(c.Name, c.GroupID))
 		}
-		incidents = append(incidents, Incident{
+		update := ""
+		if len(i.IncidentUpdates) > 0 {
+			update = strings.TrimSpace(i.IncidentUpdates[0].Body)
+		}
+		return Incident{
 			ID:         i.ID,
 			Name:       i.Name,
 			Status:     i.Status,
@@ -126,16 +135,22 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 			URL:        link,
 			StartedAt:  started,
 			UpdatedAt:  parseTime(i.UpdatedAt),
+			EndsAt:     parseTime(i.ScheduledUntil),
+			Update:     update,
 			Components: affected,
-		})
+		}
 	}
+	var incidents, upcoming []Incident
 	for _, i := range doc.Incidents {
-		add(i, firstTime(i.StartedAt, i.CreatedAt))
+		incidents = append(incidents, incident(i, firstTime(i.StartedAt, i.CreatedAt)))
 	}
 	for _, m := range doc.ScheduledMaintenances {
-		if m.Status == "in_progress" {
+		switch m.Status {
+		case "in_progress":
 			// Pages disagree on a maintenance's started_at; scheduled_for is its start on all.
-			add(m, firstTime(m.ScheduledFor, m.StartedAt, m.CreatedAt))
+			incidents = append(incidents, incident(m, firstTime(m.ScheduledFor, m.StartedAt, m.CreatedAt)))
+		case "scheduled":
+			upcoming = append(upcoming, incident(m, parseTime(m.ScheduledFor)))
 		}
 	}
 
@@ -153,5 +168,6 @@ func parseSummary(body []byte, baseURL string) (Report, error) {
 		Description: doc.Status.Description,
 		Components:  components,
 		Incidents:   incidents,
+		Upcoming:    upcoming,
 	}, nil
 }

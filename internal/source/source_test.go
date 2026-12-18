@@ -47,11 +47,13 @@ func TestParseSummaryAffected(t *testing.T) {
 			{"id": "c4", "name": "Workers", "status": "degraded_performance", "group": null, "group_id": null}
 		],
 		"incidents": [{"id": "inc1", "name": "SSL Delays", "status": "identified", "impact": "minor",
-			"shortlink": "https://stspg.io/abc", "updated_at": "2026-12-10T12:00:00.123Z",
+			"shortlink": "https://stspg.io/abc", "updated_at": "2026-12-10T12:00:00.123Z", "started_at": "2026-12-10T11:00:00Z",
+			"incident_updates": [{"body": " Fix is rolling out. "}, {"body": "Investigating."}],
 			"components": [{"name": "Login", "group_id": "g2"}, {"name": "Workers", "group_id": null}]}],
 		"scheduled_maintenances": [
 			{"name": "DFW maintenance", "status": "in_progress", "impact": "maintenance", "updated_at": ""},
-			{"name": "SIN maintenance", "status": "scheduled", "impact": "maintenance", "updated_at": ""}
+			{"name": "SIN maintenance", "status": "scheduled", "impact": "maintenance", "updated_at": "",
+				"scheduled_for": "2026-12-14T07:00:00Z", "scheduled_until": "2026-12-14T11:00:00Z"}
 		]
 	}`), "https://www.cloudflarestatus.com")
 	if err != nil {
@@ -69,8 +71,13 @@ func TestParseSummaryAffected(t *testing.T) {
 		t.Fatalf("incidents = %+v", r.Incidents)
 	}
 	if got := r.Incidents[0]; got.ID != "inc1" || got.URL != "https://stspg.io/abc" || !got.UpdatedAt.Equal(mustTime(t, "2026-12-10T12:00:00.123Z")) ||
-		!reflect.DeepEqual(got.Components, []string{"Partner Portal / Login", "Workers"}) {
+		!reflect.DeepEqual(got.Components, []string{"Partner Portal / Login", "Workers"}) ||
+		!got.StartedAt.Equal(mustTime(t, "2026-12-10T11:00:00Z")) || got.Update != "Fix is rolling out." {
 		t.Errorf("incident = %+v", got)
+	}
+	if len(r.Upcoming) != 1 || r.Upcoming[0].Name != "SIN maintenance" ||
+		!r.Upcoming[0].StartedAt.Equal(mustTime(t, "2026-12-14T07:00:00Z")) || !r.Upcoming[0].EndsAt.Equal(mustTime(t, "2026-12-14T11:00:00Z")) {
+		t.Errorf("upcoming = %+v", r.Upcoming)
 	}
 	if got := r.Incidents[1]; got.Name != "DFW maintenance" || got.URL != "https://www.cloudflarestatus.com" || !got.UpdatedAt.IsZero() {
 		t.Errorf("maintenance = %+v", got)
@@ -151,7 +158,7 @@ func TestParseStatusio(t *testing.T) {
 			{"_id": "abc", "name": "Automate availability ", "current_active": true,
 			 "datetime_open": "2026-12-10T10:00:00Z", "messages": [
 				{"state": 100, "status": 400, "datetime": "2026-12-10T10:00:00Z"},
-				{"state": 200, "status": 500, "datetime": "2026-12-10T12:00:00Z"}]},
+				{"state": 200, "status": 500, "datetime": "2026-12-10T12:00:00Z", "details": "Cause found. "}]},
 			{"_id": "old", "name": "Resolved last week", "current_active": false, "messages": []},
 			{"_id": "stale", "name": "Resolved but still active", "current_active": true, "messages": [
 				{"state": 400, "status": 100, "datetime": "2026-03-03T08:54:00Z"}]}
@@ -159,7 +166,8 @@ func TestParseStatusio(t *testing.T) {
 		"maintenance": {
 			"active": [{"_id": "m1", "name": "Database upgrade", "messages": [],
 			 "datetime_planned_start": "2026-12-10T06:00:00Z", "datetime_open": "2026-12-09T18:00:00Z"}],
-			"upcoming": [{"_id": "m2", "name": "Later", "messages": []}]
+			"upcoming": [{"_id": "m2", "name": "Later", "messages": [],
+				"datetime_planned_start": "2026-12-14T05:30:00Z", "datetime_planned_end": "2026-12-14T06:30:00Z"}]
 		}
 	}}`), base, statusioPage{ID: statusioID, Name: "Example Status"})
 	if err != nil {
@@ -177,6 +185,7 @@ func TestParseStatusio(t *testing.T) {
 			ID: "abc", Name: "Automate availability", Status: "identified", Impact: "critical",
 			URL:       base + "/pages/incident/" + statusioID + "/abc",
 			StartedAt: mustTime(t, "2026-12-10T10:00:00Z"), UpdatedAt: mustTime(t, "2026-12-10T12:00:00Z"),
+			Update: "Cause found.",
 		},
 		{
 			ID: "m1", Name: "Database upgrade", Status: "in_progress", Impact: "maintenance", URL: base,
@@ -185,6 +194,13 @@ func TestParseStatusio(t *testing.T) {
 	}
 	if !reflect.DeepEqual(r.Incidents, wantIncidents) {
 		t.Errorf("incidents = %+v", r.Incidents)
+	}
+	wantUpcoming := []Incident{{
+		ID: "m2", Name: "Later", Status: "scheduled", Impact: "maintenance", URL: base,
+		StartedAt: mustTime(t, "2026-12-14T05:30:00Z"), EndsAt: mustTime(t, "2026-12-14T06:30:00Z"),
+	}}
+	if !reflect.DeepEqual(r.Upcoming, wantUpcoming) {
+		t.Errorf("upcoming = %+v", r.Upcoming)
 	}
 }
 
@@ -307,7 +323,7 @@ func TestDetect(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := NewChecker(srv.Client(), time.Second)
+	c := NewChecker(srv.Client(), time.Second, 0)
 	for path, want := range map[string]string{
 		"/sp": "statuspage", "/sp" + summaryPath: "statuspage", "/sio": "statusio", "/azure": "microsoft", "/rw": "railway",
 	} {
@@ -336,7 +352,7 @@ func TestCheckAll(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := NewChecker(srv.Client(), 200*time.Millisecond)
+	c := NewChecker(srv.Client(), 200*time.Millisecond, 0)
 	entries := []Entry{
 		{ID: "a", Kind: "statuspage", URL: srv.URL + "/ok", DisplayName: "Renamed"},
 		{ID: "b", Kind: "statuspage", URL: srv.URL + "/broken"},

@@ -59,7 +59,8 @@ type awsEvent struct {
 		Current     string `json:"current"`
 	} `json:"impacted_services"`
 	EventLog []struct {
-		Timestamp int64 `json:"timestamp"`
+		Timestamp int64  `json:"timestamp"`
+		Message   string `json:"message"`
 	} `json:"event_log"`
 }
 
@@ -132,9 +133,14 @@ func parseAWS(body []byte, baseURL string) (Report, error) {
 		if d, err := strconv.ParseInt(e.Date, 10, 64); err == nil {
 			started = d
 		}
-		updated, first := started, int64(0)
+		updated, first, update := started, int64(0), ""
 		for _, l := range e.EventLog {
-			updated = max(updated, l.Timestamp)
+			if l.Timestamp >= updated {
+				updated = l.Timestamp
+				if msg := strings.TrimSpace(l.Message); msg != "" {
+					update = msg
+				}
+			}
 			if l.Timestamp > 0 && (first == 0 || l.Timestamp < first) {
 				first = l.Timestamp
 			}
@@ -154,6 +160,7 @@ func parseAWS(body []byte, baseURL string) (Report, error) {
 			URL:        baseURL,
 			StartedAt:  unixTime(started),
 			UpdatedAt:  unixTime(updated),
+			Update:     update,
 			Components: names,
 		})
 	}

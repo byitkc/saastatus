@@ -530,3 +530,52 @@ func TestIncidentCursorFollowsPolls(t *testing.T) {
 		t.Fatal("focus kept with no incidents left")
 	}
 }
+
+func TestFailedCheckKeepsLastReportAndUpcomingIsInfo(t *testing.T) {
+	major, ops := st("Major", source.Major, ""), st("Ops", source.None, "")
+	major.Incidents = []source.Incident{{ID: "1", Name: "API errors"}}
+	ops.Upcoming = []source.Incident{{ID: "m", Name: "DB upgrade", StartedAt: time.Now().Add(3 * time.Hour)}}
+	cfg := config.Config{Sources: []source.Entry{major.Entry, ops.Entry}}
+	m := New(cfg, nil, nil, emptyMarks(t), emptySettings(t), emptySnapshot(t))
+	next, _ := m.Update(polledMsg{statuses: []source.Status{major, ops}, at: time.Now()})
+	m = next.(Model)
+
+	failed := source.Pending(major.Entry)
+	failed.Error = "HTTP 502"
+	next, _ = m.Update(polledMsg{statuses: []source.Status{failed, ops}, at: time.Now()})
+	m = next.(Model)
+	if want := []string{"# DEGRADED 1", ">Major", "# INFO 1", "Ops"}; !reflect.DeepEqual(lines(m), want) {
+		t.Fatalf("after a failed check:\n got %q\nwant %q", lines(m), want)
+	}
+
+	var b strings.Builder
+	if err := WriteJSON(&b, time.Now(), m.statuses, m.Marks); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Pages []struct {
+			Name, Section, Indicator, Error string
+			Stale                           bool
+			Incidents                       []struct{ Name string }
+			Upcoming                        []struct{ Name string }
+		}
+	}
+	if err := json.Unmarshal([]byte(b.String()), &got); err != nil {
+		t.Fatal(err)
+	}
+	p := got.Pages[0]
+	if p.Name != "Major" || !p.Stale || p.Indicator != "major" || p.Error != "HTTP 502" || len(p.Incidents) != 1 {
+		t.Errorf("stale page = %+v", p)
+	}
+	if u := got.Pages[1]; u.Section != "info" || u.Stale || len(u.Upcoming) != 1 || u.Upcoming[0].Name != "DB upgrade" {
+		t.Errorf("page with upcoming maintenance = %+v", u)
+	}
+
+	for range source.MaxFailures - 1 {
+		next, _ = m.Update(polledMsg{statuses: []source.Status{failed, ops}, at: time.Now()})
+		m = next.(Model)
+	}
+	if want := []string{"# INFO 1", "Ops", "# UNREACHABLE 1", ">Major"}; !reflect.DeepEqual(lines(m), want) {
+		t.Fatalf("after %d failed checks: %q", source.MaxFailures, lines(m))
+	}
+}

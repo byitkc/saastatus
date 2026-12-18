@@ -137,7 +137,7 @@ func (m *Model) revealIncident() {
 
 // pruneHidden forgets hidden incidents a successful check no longer reports, so an id a page
 // reuses later (Microsoft's are titles) isn't hidden from the start.
-func (m Model) pruneHidden(statuses []source.Status) error {
+func (k Marks) pruneHidden(statuses []source.Status) error {
 	present := map[string]bool{}
 	var checked []string
 	for _, st := range statuses {
@@ -149,7 +149,7 @@ func (m Model) pruneHidden(statuses []source.Status) error {
 			present[incidentKey(st, inc)] = true
 		}
 	}
-	return m.Hidden.Retain(func(id string) bool {
+	return k.Hidden.Retain(func(id string) bool {
 		if present[id] {
 			return true
 		}

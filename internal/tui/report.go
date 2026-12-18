@@ -47,7 +47,10 @@ func PrintReport(w io.Writer, now time.Time, statuses []source.Status, marks Mar
 func printStatus(b *strings.Builder, s styles, st source.Status, marks Marks, nameW int, now time.Time) {
 	tone := lipgloss.NewStyle().Foreground(s.tone(st)).Bold(true)
 	detail := st.Description
-	if st.Error != "" {
+	switch {
+	case st.Stale():
+		detail += " " + lipgloss.NewStyle().Foreground(s.major).Render(staleMark+" stale: "+st.Error)
+	case st.Error != "":
 		detail = lipgloss.NewStyle().Foreground(s.critical).Render(st.Error)
 	}
 	fmt.Fprintf(b, "%s %s %s %s\n",
@@ -84,6 +87,10 @@ func printStatus(b *strings.Builder, s styles, st source.Status, marks Marks, na
 			more = fmt.Sprintf(" +%d more", n-5)
 		}
 		fmt.Fprintf(b, "    %s\n", s.mutedTxt.Render("Affected: "+strings.Join(names, ", ")+more))
+	}
+	for _, u := range st.Upcoming {
+		fmt.Fprintf(b, "    %s %s\n", lipgloss.NewStyle().Foreground(s.maintenance).Render("◆"),
+			s.mutedTxt.Render("Upcoming: "+u.Name+" ("+upcomingWhen(u, now)+")"))
 	}
 	if st.Hidden > 0 {
 		fmt.Fprintf(b, "    %s\n", s.mutedTxt.Render(fmt.Sprintf("Hidden by components filter: %d", st.Hidden)))

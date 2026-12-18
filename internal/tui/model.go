@@ -237,13 +237,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.warning = "" // a warning lasts until the next poll's notifications
 		m.polledAt, m.now = msg.at, msg.at
 		m.nextAt = msg.at.Add(m.cfg.Interval)
-		if err := m.pruneHidden(msg.statuses); err != nil {
-			m.warning = oneLine("hidden incidents not saved: " + err.Error())
+		statuses, lapsed, err := m.afterCheck(m.snapshot, m.statuses, msg.statuses, msg.at)
+		if err != nil {
+			m.warning = oneLine(err.Error())
 		}
-		if err := m.snapshot.Save(msg.at, msg.statuses); err != nil {
-			m.warning = oneLine("statuses not saved: " + err.Error())
-		}
-		lapsed := m.reconcileAcks(msg.statuses)
+		msg.statuses = statuses
 		_, inc, _ := m.selectedIncident()
 		m.setStatuses(msg.statuses)
 		m.syncIncident(inc.ID)

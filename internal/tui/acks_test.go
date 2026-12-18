@@ -123,7 +123,10 @@ func TestAcksLapse(t *testing.T) {
 		{ID: "status", Name: "Incident status", Status: "monitoring", Impact: "major"},
 	}
 	failed := st("Other", source.Unknown, "HTTP 500")
-	events := m.reconcileAcks([]source.Status{now, failed})
+	events, err := m.reconcileAcks([]source.Status{now, failed})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	want := []notify.Event{{
 		Page: page.ID, Title: "Crit: 3 acknowledged incidents changed",
@@ -151,7 +154,7 @@ func TestAcksLapse(t *testing.T) {
 
 	// One lapse names its reason.
 	now.Incidents = []source.Incident{incident("same", "critical", t0)}
-	events = m.reconcileAcks([]source.Status{now})
+	events, _ = m.reconcileAcks([]source.Status{now})
 	if len(events) != 1 || events[0].Title != "Crit: acknowledged incident escalated" || events[0].Body != "Incident same" {
 		t.Errorf("single lapse: %+v", events)
 	}

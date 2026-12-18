@@ -139,14 +139,27 @@ func parseRailway(body []byte, baseURL string) (Report, error) {
 		})
 	}
 	for _, m := range doc.Maintenances {
-		// The list also holds upcoming maintenance; only what is under way affects anything.
-		if m.Status != "IN_PROGRESS" {
-			continue
-		}
 		var names []string
 		for _, c := range m.Components {
 			names = append(names, c.Component.qualified())
-			affect(c.Component.qualified(), Maintenance)
+		}
+		// The list also holds upcoming maintenance; only what is under way affects anything.
+		if m.Status == "SCHEDULED" {
+			r.Upcoming = append(r.Upcoming, Incident{
+				ID:         "maintenance/" + m.Slug,
+				Name:       strings.TrimSpace(m.Title),
+				Status:     "scheduled",
+				Impact:     string(Maintenance),
+				URL:        baseURL + "/maintenance/" + m.Slug,
+				StartedAt:  parseTime(m.ScheduledStart),
+				Components: names,
+			})
+		}
+		if m.Status != "IN_PROGRESS" {
+			continue
+		}
+		for _, name := range names {
+			affect(name, Maintenance)
 		}
 		raise(Maintenance)
 		r.Incidents = append(r.Incidents, Incident{

@@ -10,6 +10,8 @@ saastatus                  # the TUI
 saastatus --once           # check every page once, print a report and exit
 saastatus --json           # print the last saved check as JSON and exit, without checking
 saastatus --once --json    # check every page once, print it as JSON and exit
+saastatus --once --exit-code   # …and exit 0 OK, 1 minor, 2 major/critical, 3 unknown (Nagios-style)
+saastatus --watch          # check and notify on schedule without a screen (e.g. a systemd service)
 saastatus --config path    # use another config file
 saastatus --version
 ```
@@ -23,10 +25,12 @@ Pages are listed in sections, worst first within each:
 | ⭐ Starred | pages you starred with `s`, whatever their status |
 | 🔥 Critical | `critical` |
 | 🐢 Degraded | `major`, then `minor` |
-| 🔧 Info | `maintenance` |
-| 👻 Unreachable | pages whose check failed |
+| 🔧 Info | `maintenance`, and operational pages with maintenance coming up (below) |
+| 👻 Unreachable | pages whose check failed 3 times in a row, or whose first check failed |
 | 👀 Acknowledged | pages in trouble whose incidents you all acknowledged (below) |
 | ✅ Operational | everything else; folded into one line until you unfold it with `c` |
+
+A failed check (a timeout, a connection error, an HTTP error) doesn't empty a page at once: server errors and connection errors are retried once within the `timeout`, and a page that still fails keeps its last good results, marked ⚠ and STALE with the error, until 3 checks in a row have failed.
 
 Select the folded Operational line to see which pages it holds. Stars are saved in `$XDG_STATE_HOME/saastatus/stars.json` (`~/.local/state/saastatus/` by default) and also order `--once`'s report.
 
@@ -74,14 +78,23 @@ Every check's results and time (the TUI's and `--once`'s) are saved in `$XDG_STA
       "indicator": "major",        // none, minor, major, critical, maintenance, unknown (failed or not checked yet)
       "label": "Major",
       "description": "Partial System Outage",
-      "error": "HTTP 500",         // only when the check failed
+      "error": "HTTP 500",         // only when the last check failed
+      "stale": false,              // the last check failed; the rest is the last good check's
       "starred": false,
       "components": [{ "name": "Actions", "status": "partial_outage" }],
       "incidents": [{
         "id": "…", "name": "…", "status": "investigating", "impact": "major", "url": "…",
         "updated_at": "…",         // omitted when the page doesn't say
+        "started_at": "…",         // omitted when the page doesn't say
+        "ends_at": "…",            // a maintenance's scheduled end; omitted when the page doesn't say
+        "update": "…",             // the vendor's latest update; omitted when the page doesn't say
         "components": ["Actions"],
         "acknowledged": false      // acknowledged with a, and not updated or escalated since
+      }],
+      "upcoming": [{               // maintenance starting within maintenance_lookahead
+        "id": "…", "name": "…", "url": "…", "starts_at": "…",
+        "ends_at": "…",            // omitted when the page doesn't say
+        "components": []
       }],
       "hidden_incidents": 0,       // hidden with x
       "filtered": 0                // left out by the source's components filter
@@ -118,6 +131,7 @@ An acknowledgement lasts until the vendor updates the incident (a new update tim
 ```yaml
 interval: 5m      # how often every page is checked, 1m to 10m, until +/- in the TUI saves another
 timeout: 15s      # per-page check timeout
+maintenance_lookahead: 72h  # how far ahead scheduled maintenance is listed; 0 lists none
 
 notifications:
   desktop: true   # desktop notification on each status change
@@ -170,9 +184,45 @@ $ saastatus-kind https://www.githubstatus.com https://status.connectwise.com
 
 A URL no format matches is reported on stderr with why each kind didn't match, and the exit status is 1. `--timeout` (default 15s) bounds each probe.
 
+## Headless
+
+`--watch` does what the TUI does without a screen: it checks every page on the same schedule (the config's `interval`, or the one saved with `+`/`-`), saves each check for `--json`, raises the same desktop notifications and chimes, and logs one line per check to stdout, e.g. `checked: 2 issues (GitHub: Major; Cloudflare: Minor)`. It runs until interrupted (Ctrl-C or SIGTERM) and exits 0. Run it or the TUI, not both: each would notify.
+
+A systemd user service, `~/.config/systemd/user/saastatus.service`:
+
+```ini
+[Unit]
+Description=saastatus status page watcher
+
+[Service]
+ExecStart=%h/.local/bin/saastatus --watch
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user enable --now saastatus
+journalctl --user -u saastatus -f
+```
+
+### Exit codes
+
+`--exit-code` with `--once` or `--json` sets the exit status from the results, as a Nagios plugin (or an RMM condition script) expects:
+
+| Exit | When |
+|---|---|
+| 0 | every page operational or under maintenance |
+| 1 | a page is `minor` |
+| 2 | a page is `major` or `critical` |
+| 3 | otherwise a page couldn't be checked, nothing has been checked yet, or saastatus itself failed |
+
+A stale page counts at its last good status. Without `--exit-code`, the exit status is 0 unless saastatus itself fails (1).
+
 ## Notifications
 
-A page notifies when it degrades (including on the first check, if it is already degraded), when it changes between degraded states (minor → major), and when it recovers. A page that can't be checked shows its error but never notifies. The last notified state is kept in `$XDG_STATE_HOME/saastatus/state.json` (`~/.local/state/saastatus/` by default), so restarting doesn't repeat notifications.
+A page notifies when it degrades (including on the first check, if it is already degraded), when it changes between degraded states (minor → major), when a page in trouble opens another incident without its status changing, and when it recovers. A page that can't be checked shows its error but never notifies. The last notified state is kept in `$XDG_STATE_HOME/saastatus/state.json` (`~/.local/state/saastatus/` by default), so restarting doesn't repeat notifications.
 
 Chimes play with `pw-play`, `paplay` or `aplay` on Linux, `afplay` on macOS and PowerShell on Windows (WAV only). Notification and sound failures show in the status line.
 
